@@ -83,8 +83,7 @@ async function startSetup(interaction) {
     )
   ) {
     return interaction.reply({
-      content:
-        "❌ You need **Administrator** permission to use this.",
+      content: "❌ You need Administrator permission to use this.",
       ephemeral: true
     });
   }
@@ -136,13 +135,11 @@ async function handleSetup(interaction) {
 
   if (!session) {
     return interaction.reply({
-      content:
-        "❌ This setup session expired. Run `/app setup` again.",
+      content: "❌ This setup session expired. Run `/app setup` again.",
       ephemeral: true
     });
   }
 
-  // Basic setup form
   if (
     interaction.isModalSubmit() &&
     interaction.customId === "appsetup:basic"
@@ -161,7 +158,7 @@ async function handleSetup(interaction) {
 
     if (!Number.isInteger(count) || count < 1 || count > 10) {
       return interaction.reply({
-        content: "❌ The number of questions must be between **1 and 10**.",
+        content: "❌ The number of questions must be between 1 and 10.",
         ephemeral: true
       });
     }
@@ -173,7 +170,6 @@ async function handleSetup(interaction) {
     return interaction.showModal(questionModal(1));
   }
 
-  // Question submitted
   if (
     interaction.isModalSubmit() &&
     interaction.customId.startsWith("appsetup:question:")
@@ -227,7 +223,6 @@ async function handleSetup(interaction) {
     });
   }
 
-  // Answer type
   if (
     interaction.isButton() &&
     interaction.customId.startsWith("appsetup:type:")
@@ -249,13 +244,13 @@ async function handleSetup(interaction) {
     }
 
     session.currentQuestion.answerType = "sentence";
+
     session.questions.push(session.currentQuestion);
     session.currentQuestion = null;
 
     return nextStep(interaction, session);
   }
 
-  // Selection options
   if (
     interaction.isModalSubmit() &&
     interaction.customId === "appsetup:options"
@@ -276,7 +271,7 @@ async function handleSetup(interaction) {
     if (options.length < 2 || options.length > 25) {
       return interaction.reply({
         content:
-          "❌ You need between **2 and 25** options separated by commas.\n\nExample: `Yes, No`",
+          "❌ You need between 2 and 25 options separated by commas.\n\nExample: `Yes, No`",
         ephemeral: true
       });
     }
@@ -290,7 +285,6 @@ async function handleSetup(interaction) {
     return nextStep(interaction, session);
   }
 
-  // Next / finish questions
   if (
     interaction.isButton() &&
     interaction.customId === "appsetup:next"
@@ -304,7 +298,6 @@ async function handleSetup(interaction) {
     return showDestination(interaction, session);
   }
 
-  // Cancel setup
   if (
     interaction.isButton() &&
     interaction.customId === "appsetup:cancel"
@@ -318,7 +311,6 @@ async function handleSetup(interaction) {
     });
   }
 
-  // Channel destination
   if (
     interaction.isChannelSelectMenu() &&
     interaction.customId === "appsetup:destination"
@@ -379,7 +371,7 @@ async function handleSetup(interaction) {
 
       return interaction.reply({
         content:
-          "❌ I couldn't save the application. Check your database setup.",
+          "❌ I couldn't save the application. Check the Railway logs.",
         ephemeral: true
       });
     }
@@ -391,8 +383,7 @@ async function nextStep(interaction, session) {
     return interaction.update({
       embeds: [
         botEmbed({
-          title:
-            `Question ${session.questions.length} Complete`,
+          title: `Question ${session.questions.length} Complete`,
           description:
             `Click **Next** to create question ${
               session.questions.length + 1
@@ -424,8 +415,8 @@ async function showDestination(interaction, session) {
       botEmbed({
         title: "Application Destination",
         description:
-          `You've finished all **${session.count}** questions.\n\n` +
-          `Now select the channel where completed applications should be sent.`
+          `You've finished all ${session.count} questions.\n\n` +
+          "Now select the channel where completed applications should be sent."
       })
     ],
     components: [
@@ -444,10 +435,6 @@ async function showDestination(interaction, session) {
     ]
   });
 }
-
-/* =========================
-   APPLICATION START
-========================= */
 
 async function startApplication(interaction, appId) {
   const app = db.getApplication(
@@ -481,12 +468,11 @@ async function startApplication(interaction, appId) {
     await sendQuestion(dm, app, session);
 
     return interaction.reply({
-      content:
-        "📬 Check your DMs to complete the application!",
+      content: "📬 Check your DMs to complete the application!",
       ephemeral: true
     });
   } catch (error) {
-    console.error(error);
+    console.error("Application DM error:", error);
 
     return interaction.reply({
       content:
@@ -537,10 +523,6 @@ async function sendQuestion(dm, app, session) {
   });
 }
 
-/* =========================
-   DM SELECTION
-========================= */
-
 async function handleSelection(interaction) {
   const parts = interaction.customId.split(":");
 
@@ -556,8 +538,7 @@ async function handleSelection(interaction) {
 
   if (!session || session.index !== index) {
     return interaction.reply({
-      content:
-        "❌ This application session has expired."
+      content: "❌ This application session has expired."
     });
   }
 
@@ -565,6 +546,14 @@ async function handleSelection(interaction) {
     appId,
     session.guildId
   );
+
+  if (!app) {
+    dmSessions.delete(key);
+
+    return interaction.reply({
+      content: "❌ This application no longer exists."
+    });
+  }
 
   const question = app.questions[index];
 
@@ -596,10 +585,6 @@ async function handleSelection(interaction) {
   );
 }
 
-/* =========================
-   DM CANCEL
-========================= */
-
 async function handleCancel(interaction) {
   const appId = Number(
     interaction.customId.split(":")[2]
@@ -624,10 +609,6 @@ async function handleCancel(interaction) {
   });
 }
 
-/* =========================
-   DM SENTENCE ANSWERS
-========================= */
-
 async function handleDmMessage(message) {
   if (
     message.author.bot ||
@@ -637,9 +618,7 @@ async function handleDmMessage(message) {
   }
 
   for (const [key, session] of dmSessions) {
-    if (
-      session.userId !== message.author.id
-    ) {
+    if (session.userId !== message.author.id) {
       continue;
     }
 
@@ -678,10 +657,6 @@ async function handleDmMessage(message) {
   }
 }
 
-/* =========================
-   FINISH
-========================= */
-
 async function finishApplication(
   dm,
   app,
@@ -692,8 +667,21 @@ async function finishApplication(
       session.guildId
     );
 
+  if (!guild) {
+    return dm.send({
+      embeds: [
+        botEmbed({
+          title: "❌ Application Error",
+          description:
+            "I couldn't find the server this application belongs to."
+        })
+      ],
+      components: [cancelRow(app.id)]
+    });
+  }
+
   const channel =
-    guild?.channels.cache.get(
+    guild.channels.cache.get(
       app.destination_channel_id
     );
 
@@ -759,15 +747,9 @@ async function finishApplication(
           `Your **${app.name}** application has been submitted successfully.`
       })
     ],
-    components: [
-      cancelRow(app.id)
-    ]
+    components: []
   });
 }
-
-/* =========================
-   MAIN HANDLER
-========================= */
 
 async function handle(interaction) {
   if (
@@ -841,7 +823,7 @@ async function handle(interaction) {
     ) {
       return interaction.reply({
         content:
-          "❌ You need **Manage Channels** to manage applications.",
+          "❌ You need Manage Channels to manage applications.",
         ephemeral: true
       });
     }
@@ -863,7 +845,6 @@ async function handle(interaction) {
               decision === "accept"
                 ? "✅ Application Accepted"
                 : "❌ Application Denied",
-
             description:
               `Your application has been **${
                 decision === "accept"
