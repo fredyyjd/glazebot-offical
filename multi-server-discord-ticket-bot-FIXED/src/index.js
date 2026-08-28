@@ -7,93 +7,400 @@ const {
   PermissionFlagsBits,
   REST,
   Routes,
-  SlashCommandBuilder
+  SlashCommandBuilder,
+  ActivityType
 } = require("discord.js");
 
 const setup = require("./setupWizard");
 const tickets = require("./tickets");
+const { botEmbed } = require("./utils");
 
 if (!process.env.DISCORD_TOKEN || !process.env.CLIENT_ID) {
-  console.error("Missing DISCORD_TOKEN or CLIENT_ID environment variable.");
+  console.error("❌ Missing DISCORD_TOKEN or CLIENT_ID.");
   process.exit(1);
 }
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages]
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages
+  ]
 });
+
+/* =========================
+   SLASH COMMANDS
+========================= */
 
 const commands = [
   new SlashCommandBuilder()
     .setName("setup")
-    .setDescription("Set up or replace this server's ticket panel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setDescription("Set up the ticket panel")
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.Administrator
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("embed")
+    .setDescription("Send an embed message")
+    .addStringOption(option =>
+      option
+        .setName("message")
+        .setDescription("The message inside the embed")
+        .setRequired(true)
+        .setMaxLength(4000)
+    )
+    .addStringOption(option =>
+      option
+        .setName("title")
+        .setDescription("Optional embed title")
+        .setRequired(false)
+        .setMaxLength(256)
+    )
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.Administrator
+    )
     .toJSON()
 ];
 
-async function registerGlobalCommands() {
-  const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
-  await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: commands });
-  console.log("Global slash commands registered.");
+/* =========================
+   BOT STATUS
+========================= */
+
+function updateBotStatus() {
+  if (!client.user) return;
+
+  const serverCount = client.guilds.cache.size;
+
+  client.user.setPresence({
+    status: "online",
+    activities: [
+      {
+        name: `${serverCount} server${serverCount === 1 ? "" : "s"}`,
+        type: ActivityType.Watching
+      }
+    ]
+  });
+
+  console.log(`👀 Watching ${serverCount} server(s).`);
 }
 
-client.once(Events.ClientReady, async c => {
-  console.log(`Logged in as ${c.user.tag}`);
-  console.log(`Serving ${c.guilds.cache.size} server(s).`);
+/* =========================
+   REGISTER GLOBAL COMMANDS
+========================= */
 
+async function registerCommands() {
   try {
-    await registerGlobalCommands();
+    const rest = new REST({
+      version: "10"
+    }).setToken(process.env.DISCORD_TOKEN);
+
+    await rest.put(
+      Routes.applicationCommands(
+        process.env.CLIENT_ID
+      ),
+      {
+        body: commands
+      }
+    );
+
+    console.log("✅ Global slash commands registered.");
   } catch (error) {
-    console.error("Failed to register global slash commands:", error);
+    console.error(
+      "❌ Failed to register slash commands:",
+      error
+    );
   }
-});
+}
 
-client.on(Events.InteractionCreate, async interaction => {
-  try {
-    if (interaction.isChatInputCommand() && interaction.commandName === "setup") {
-      if (!interaction.inGuild()) return;
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+/* =========================
+   READY
+========================= */
+
+client.once(
+  Events.ClientReady,
+  async clientUser => {
+    console.log(
+      `✅ Logged in as ${clientUser.user.tag}`
+    );
+
+    console.log(
+      `🌐 In ${client.guilds.cache.size} server(s).`
+    );
+
+    updateBotStatus();
+
+    await registerCommands();
+  }
+);
+
+/* =========================
+   SERVER JOIN
+========================= */
+
+client.on(
+  Events.GuildCreate,
+  guild => {
+    console.log(
+      `➕ Joined server: ${guild.name} (${guild.id})`
+    );
+
+    updateBotStatus();
+  }
+);
+
+/* =========================
+   SERVER LEAVE
+========================= */
+
+client.on(
+  Events.GuildDelete,
+  guild => {
+    console.log(
+      `➖ Left server: ${guild.name} (${guild.id})`
+    );
+
+    updateBotStatus();
+  }
+);
+
+/* =========================
+   INTERACTIONS
+========================= */
+
+client.on(
+  Events.InteractionCreate,
+  async interaction => {
+
+    try {
+
+      /* =========================
+         /setup
+      ========================= */
+
+      if (
+        interaction.isChatInputCommand() &&
+        interaction.commandName === "setup"
+      ) {
+
+        if (!interaction.inGuild()) {
+          return interaction.reply({
+            content:
+              "❌ `/setup` can only be used inside a server.",
+            ephemeral: true
+          });
+        }
+
+        if (
+          !interaction.memberPermissions?.has(
+            PermissionFlagsBits.Administrator
+          )
+        ) {
+          return interaction.reply({
+            content:
+              "❌ You need **Administrator** permission to use `/setup`.",
+            ephemeral: true
+          });
+        }
+
+        return setup.start(interaction);
+      }
+
+      /* =========================
+         /embed
+      ========================= */
+
+      if (
+        interaction.isChatInputCommand() &&
+        interaction.commandName === "embed"
+      ) {
+
+        if (!interaction.inGuild()) {
+          return interaction.reply({
+            content:
+              "❌ `/embed` can only be used inside a server.",
+            ephemeral: true
+          });
+        }
+
+        if (
+          !interaction.memberPermissions?.has(
+            PermissionFlagsBits.Administrator
+          )
+        ) {
+          return interaction.reply({
+            content:
+              "❌ You need **Administrator** permission to use `/embed`.",
+            ephemeral: true
+          });
+        }
+
+        const message =
+          interaction.options.getString(
+            "message",
+            true
+          );
+
+        const title =
+          interaction.options.getString(
+            "title"
+          );
+
+        const embed = botEmbed({
+          title: title || null,
+          description: message
+        });
+
+        await interaction.channel.send({
+          embeds: [embed]
+        });
+
         return interaction.reply({
-          content: "You need Administrator permission to use /setup.",
+          content: "✅ Embed sent!",
           ephemeral: true
         });
       }
-      return setup.start(interaction);
-    }
 
-    if (!interaction.inGuild()) return;
+      /* =========================
+         IGNORE DMS
+      ========================= */
 
-    if (
-      interaction.isButton() ||
-      interaction.isStringSelectMenu() ||
-      interaction.isRoleSelectMenu() ||
-      interaction.isModalSubmit()
-    ) {
-      const id = interaction.customId || "";
-      if (id.startsWith("setup:")) return setup.handle(interaction);
-      if (id.startsWith("ticket:")) return tickets.handle(interaction);
-    }
-  } catch (error) {
-    console.error("Interaction error:", error);
-    const payload = {
-      content: "Something went wrong while processing that interaction.",
-      ephemeral: true
-    };
+      if (!interaction.inGuild()) {
+        return;
+      }
 
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(payload).catch(() => {});
-    } else {
-      await interaction.reply(payload).catch(() => {});
+      /* =========================
+         BUTTONS / MENUS / MODALS
+      ========================= */
+
+      if (
+        interaction.isButton() ||
+        interaction.isStringSelectMenu() ||
+        interaction.isRoleSelectMenu() ||
+        interaction.isModalSubmit()
+      ) {
+
+        const customId =
+          interaction.customId || "";
+
+        if (
+          customId.startsWith("setup:")
+        ) {
+          return setup.handle(interaction);
+        }
+
+        if (
+          customId.startsWith("ticket:")
+        ) {
+          return tickets.handle(interaction);
+        }
+      }
+
+    } catch (error) {
+
+      console.error(
+        "❌ Interaction error:",
+        error
+      );
+
+      const response = {
+        content:
+          "❌ Something went wrong while processing that.",
+        ephemeral: true
+      };
+
+      try {
+
+        if (
+          interaction.replied ||
+          interaction.deferred
+        ) {
+          await interaction.followUp(
+            response
+          );
+        } else {
+          await interaction.reply(
+            response
+          );
+        }
+
+      } catch (replyError) {
+
+        console.error(
+          "❌ Could not send error message:",
+          replyError
+        );
+
+      }
     }
   }
-});
+);
 
-client.on(Events.Error, error => console.error("Discord client error:", error));
-client.on(Events.Warn, warning => console.warn("Discord warning:", warning));
+/* =========================
+   DISCORD ERRORS
+========================= */
 
-process.on("unhandledRejection", error => console.error("Unhandled rejection:", error));
-process.on("uncaughtException", error => console.error("Uncaught exception:", error));
+client.on(
+  Events.Error,
+  error => {
+    console.error(
+      "❌ Discord error:",
+      error
+    );
+  }
+);
 
-client.login(process.env.DISCORD_TOKEN).catch(error => {
-  console.error("Discord login failed:", error);
-  process.exit(1);
-});
+client.on(
+  Events.Warn,
+  warning => {
+    console.warn(
+      "⚠️ Discord warning:",
+      warning
+    );
+  }
+);
+
+/* =========================
+   PROCESS ERRORS
+========================= */
+
+process.on(
+  "unhandledRejection",
+  error => {
+    console.error(
+      "❌ Unhandled rejection:",
+      error
+    );
+  }
+);
+
+process.on(
+  "uncaughtException",
+  error => {
+    console.error(
+      "❌ Uncaught exception:",
+      error
+    );
+  }
+);
+
+/* =========================
+   LOGIN
+========================= */
+
+client
+  .login(process.env.DISCORD_TOKEN)
+  .then(() => {
+    console.log(
+      "🔐 Discord login successful."
+    );
+  })
+  .catch(error => {
+
+    console.error(
+      "❌ Discord login failed:",
+      error
+    );
+
+    process.exit(1);
+  });
