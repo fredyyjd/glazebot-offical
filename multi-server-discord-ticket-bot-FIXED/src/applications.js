@@ -889,65 +889,129 @@ async function handleCancel(
  * =========================
  */
 
-async function handleDmMessage(
-  message
-) {
-  if (
-    message.author.bot ||
-    message.guild
-  ) {
-    return;
-  }
-
-  for (
-    const [key, session]
-    of dmSessions
-  ) {
-    if (
-      session.userId !==
-      message.author.id
-    ) {
-      continue;
+async function handleDmMessage(message) {
+  try {
+    if (message.author.bot) {
+      return;
     }
 
-    const app =
-      db.getApplication(
-        session.appId,
-        session.guildId
+    if (message.guild) {
+      return;
+    }
+
+    const userId = message.author.id;
+
+    console.log(
+      `📩 DM received from ${userId}: ${message.content}`
+    );
+
+    const userSessions = [];
+
+    for (const [key, session] of dmSessions.entries()) {
+      if (session.userId === userId) {
+        userSessions.push([key, session]);
+      }
+    }
+
+    if (userSessions.length === 0) {
+      console.log(
+        `⚠️ No application session found for ${userId}`
       );
+      return;
+    }
+
+    const [key, session] = userSessions[0];
+
+    const app = db.getApplication(
+      session.appId,
+      session.guildId
+    );
 
     if (!app) {
+      console.log(
+        `❌ Application ${session.appId} no longer exists`
+      );
+
       dmSessions.delete(key);
+
+      await message.channel.send({
+        embeds: [
+          botEmbed({
+            title: "❌ Application Error",
+            description:
+              "This application no longer exists."
+          })
+        ]
+      });
+
       return;
     }
 
-    const question =
-      app.questions[
-        session.index
-      ];
+    const question = app.questions[session.index];
 
-    if (
-      !question ||
-      question.answerType !==
-        "sentence"
-    ) {
+    if (!question) {
+      console.log(
+        `✅ No more questions for application ${app.id}`
+      );
+
+      return finishApplication(
+        message.channel,
+        app,
+        session
+      );
+    }
+
+    if (question.answerType !== "sentence") {
+      console.log(
+        `⚠️ Expected selection answer, not sentence`
+      );
       return;
+    }
+
+    const answer = message.content.trim();
+
+    if (!answer) {
+      return message.channel.send({
+        content: "❌ Please enter an answer."
+      });
     }
 
     session.answers.push({
-      question:
-        question.question,
-      answer:
-        message.content
+      question: question.question,
+      answer: answer
     });
 
+    console.log(
+      `✅ Answer saved for question ${session.index + 1}`
+    );
+
     session.index++;
+
+    console.log(
+      `➡️ Moving to question ${session.index + 1}`
+    );
 
     return sendQuestion(
       message.channel,
       app,
       session
     );
+
+  } catch (error) {
+    console.error(
+      "❌ DM application answer error:",
+      error
+    );
+
+    await message.channel.send({
+      embeds: [
+        botEmbed({
+          title: "❌ Application Error",
+          description:
+            "Something went wrong while processing your answer. Please start the application again."
+        })
+      ]
+    }).catch(() => {});
   }
 }
 
