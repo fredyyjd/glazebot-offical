@@ -22,6 +22,32 @@ const commands = [
     .toJSON(),
 
   new SlashCommandBuilder()
+    .setName("embed")
+    .setDescription("Send a custom embed or plain text message")
+    .addStringOption(option =>
+      option
+        .setName("message")
+        .setDescription("The message to send")
+        .setRequired(true)
+    )
+    .addStringOption(option =>
+      option
+        .setName("title")
+        .setDescription("Optional embed title")
+        .setRequired(false)
+    )
+    .addBooleanOption(option =>
+      option
+        .setName("plain_text")
+        .setDescription("Send as normal text instead of an embed")
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.ManageMessages
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
     .setName("app")
     .setDescription("Application commands")
     .addSubcommand(subcommand =>
@@ -53,8 +79,12 @@ const rest = new REST({
     );
 
     console.log(
-      "Global /setup and /app setup commands deployed successfully."
+      "Global commands deployed:"
     );
+
+    console.log("/setup");
+    console.log("/embed");
+    console.log("/app setup");
   } catch (error) {
     console.error(
       "Failed to deploy commands:",
