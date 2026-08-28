@@ -1,4 +1,3 @@
-```js
 const Database = require("better-sqlite3");
 
 const db = new Database("tickets.sqlite");
@@ -29,9 +28,7 @@ CREATE TABLE IF NOT EXISTS panel_options (
   emoji TEXT,
   style INTEGER NOT NULL DEFAULT 1,
   category_id TEXT,
-  FOREIGN KEY(guild_id)
-    REFERENCES guild_configs(guild_id)
-    ON DELETE CASCADE,
+  FOREIGN KEY(guild_id) REFERENCES guild_configs(guild_id) ON DELETE CASCADE,
   UNIQUE(guild_id, position)
 );
 
@@ -43,17 +40,9 @@ CREATE TABLE IF NOT EXISTS tickets (
   status TEXT NOT NULL DEFAULT 'open',
   created_at INTEGER NOT NULL,
   closed_at INTEGER,
-  FOREIGN KEY(guild_id)
-    REFERENCES guild_configs(guild_id)
-    ON DELETE CASCADE,
-  FOREIGN KEY(option_id)
-    REFERENCES panel_options(id)
-    ON DELETE SET NULL
+  FOREIGN KEY(guild_id) REFERENCES guild_configs(guild_id) ON DELETE CASCADE,
+  FOREIGN KEY(option_id) REFERENCES panel_options(id) ON DELETE SET NULL
 );
-
-/* =========================
-   APPLICATIONS
-========================= */
 
 CREATE TABLE IF NOT EXISTS applications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,18 +60,12 @@ CREATE TABLE IF NOT EXISTS application_questions (
   question TEXT NOT NULL,
   answer_type TEXT NOT NULL CHECK(answer_type IN ('sentence','selection')),
   options TEXT,
-  FOREIGN KEY(application_id)
-    REFERENCES applications(id)
-    ON DELETE CASCADE,
+  FOREIGN KEY(application_id) REFERENCES applications(id) ON DELETE CASCADE,
   UNIQUE(application_id, position)
 );
 `);
 
 const queries = {
-  /* =========================
-     TICKETS
-  ========================= */
-
   getConfig: db.prepare(
     "SELECT * FROM guild_configs WHERE guild_id = ?"
   ),
@@ -150,14 +133,7 @@ const queries = {
 
   insertTicket: db.prepare(`
     INSERT INTO tickets
-      (
-        channel_id,
-        guild_id,
-        user_id,
-        option_id,
-        status,
-        created_at
-      )
+      (channel_id, guild_id, user_id, option_id, status, created_at)
     VALUES (?, ?, ?, ?, 'open', ?)
   `),
 
@@ -191,10 +167,6 @@ const queries = {
       updated_at = ?
     WHERE guild_id = ?
   `),
-
-  /* =========================
-     APPLICATIONS
-  ========================= */
 
   insertApplication: db.prepare(`
     INSERT INTO applications
@@ -235,16 +207,10 @@ const queries = {
   `)
 };
 
-
-/* =========================
-   SAVE TICKET CONFIG
-========================= */
-
 function saveConfig(config, options) {
   const now = Date.now();
 
   const tx = db.transaction(() => {
-
     queries.upsertConfig.run(
       config.guildId,
       config.panelChannelId,
@@ -259,12 +225,9 @@ function saveConfig(config, options) {
       now
     );
 
-    queries.deleteOptions.run(
-      config.guildId
-    );
+    queries.deleteOptions.run(config.guildId);
 
     for (const option of options) {
-
       queries.insertOption.run(
         config.guildId,
         option.position,
@@ -273,18 +236,11 @@ function saveConfig(config, options) {
         option.style,
         option.categoryId || null
       );
-
     }
-
   });
 
   tx();
 }
-
-
-/* =========================
-   CREATE APPLICATION
-========================= */
 
 function createApplication({
   guildId,
@@ -293,31 +249,21 @@ function createApplication({
   destinationChannelId,
   questions
 }) {
-
   const now = Date.now();
 
-  const create = db.transaction(() => {
+  const tx = db.transaction(() => {
+    const result = queries.insertApplication.run(
+      guildId,
+      name,
+      description || "",
+      destinationChannelId,
+      now
+    );
 
-    const result =
-      queries.insertApplication.run(
-        guildId,
-        name,
-        description || "",
-        destinationChannelId,
-        now
-      );
+    const applicationId = result.lastInsertRowid;
 
-    const applicationId =
-      result.lastInsertRowid;
-
-    for (
-      let i = 0;
-      i < questions.length;
-      i++
-    ) {
-
-      const question =
-        questions[i];
+    for (let i = 0; i < questions.length; i++) {
+      const question = questions[i];
 
       queries.insertApplicationQuestion.run(
         applicationId,
@@ -328,140 +274,99 @@ function createApplication({
           ? JSON.stringify(question.options || [])
           : null
       );
-
     }
 
     return applicationId;
   });
 
-  return create();
+  return tx();
 }
 
-
-/* =========================
-   GET APPLICATION
-========================= */
-
-function getApplication(
-  applicationId,
-  guildId
-) {
-
-  const application =
-    queries.getApplication.get(
-      applicationId,
-      guildId
-    );
+function getApplication(applicationId, guildId) {
+  const application = queries.getApplication.get(
+    applicationId,
+    guildId
+  );
 
   if (!application) {
     return null;
   }
 
-  const questions =
-    queries.getApplicationQuestions.all(
-      applicationId
-    );
+  const questions = queries.getApplicationQuestions.all(
+    applicationId
+  );
 
   return {
     ...application,
-
-    questions: questions.map(
-      question => ({
-        id: question.id,
-        position: question.position,
-        question: question.question,
-        answerType: question.answer_type,
-
-        options:
-          question.options
-            ? JSON.parse(question.options)
-            : []
-      })
-    )
+    questions: questions.map(question => ({
+      id: question.id,
+      position: question.position,
+      question: question.question,
+      answerType: question.answer_type,
+      options: question.options
+        ? JSON.parse(question.options)
+        : []
+    }))
   };
 }
 
-
-/* =========================
-   EXPORTS
-========================= */
-
 module.exports = {
+  getConfig: guildId =>
+    queries.getConfig.get(guildId),
 
-  /* Tickets */
+  getOptions: guildId =>
+    queries.getOptions.all(guildId),
 
-  getConfig:
-    guildId =>
-      queries.getConfig.get(guildId),
-
-  getOptions:
-    guildId =>
-      queries.getOptions.all(guildId),
-
-  getOption:
-    (id, guildId) =>
-      queries.getOption.get(id, guildId),
+  getOption: (id, guildId) =>
+    queries.getOption.get(id, guildId),
 
   saveConfig,
 
-  countOpen:
-    (guildId, userId) =>
-      queries.countOpen.get(
-        guildId,
-        userId
-      ).count,
+  countOpen: (guildId, userId) =>
+    queries.countOpen.get(guildId, userId).count,
 
-  insertTicket:
-    (
+  insertTicket: (
+    channelId,
+    guildId,
+    userId,
+    optionId
+  ) =>
+    queries.insertTicket.run(
       channelId,
       guildId,
       userId,
-      optionId
-    ) =>
-      queries.insertTicket.run(
-        channelId,
-        guildId,
-        userId,
-        optionId,
-        Date.now()
-      ),
+      optionId,
+      Date.now()
+    ),
 
-  getTicket:
-    channelId =>
-      queries.getTicket.get(channelId),
+  getTicket: channelId =>
+    queries.getTicket.get(channelId),
 
-  closeTicket:
-    channelId =>
-      queries.closeTicket.run(
-        Date.now(),
-        channelId
-      ),
-
-  getOpenByUser:
-    (guildId, userId) =>
-      queries.getOpenByUser.all(
-        guildId,
-        userId
-      ),
-
-  updatePanelMessage:
-    (
-      guildId,
-      messageId,
+  closeTicket: channelId =>
+    queries.closeTicket.run(
+      Date.now(),
       channelId
-    ) =>
-      queries.updatePanelMessage.run(
-        channelId,
-        messageId,
-        Date.now(),
-        guildId
-      ),
+    ),
 
-  /* Applications */
+  getOpenByUser: (guildId, userId) =>
+    queries.getOpenByUser.all(
+      guildId,
+      userId
+    ),
+
+  updatePanelMessage: (
+    guildId,
+    messageId,
+    channelId
+  ) =>
+    queries.updatePanelMessage.run(
+      channelId,
+      messageId,
+      Date.now(),
+      guildId
+    ),
 
   createApplication,
 
   getApplication
-
 };
-```
