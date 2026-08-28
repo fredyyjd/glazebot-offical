@@ -106,7 +106,7 @@ function updateBotStatus() {
     status: "online",
     activities: [
       {
-        name: "/help | glazebot.netlify.app",
+        name: "/help | glazebotoffical.netlify.app",
         type: ActivityType.Watching
       }
     ]
