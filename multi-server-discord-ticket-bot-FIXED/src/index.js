@@ -42,14 +42,16 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("embed")
-    .setDescription("Send an embed message")
+    .setDescription("Send an embed or plain text message")
+
     .addStringOption(option =>
       option
         .setName("message")
-        .setDescription("The message inside the embed")
+        .setDescription("The message to send")
         .setRequired(true)
         .setMaxLength(4000)
     )
+
     .addStringOption(option =>
       option
         .setName("title")
@@ -57,6 +59,14 @@ const commands = [
         .setRequired(false)
         .setMaxLength(256)
     )
+
+    .addBooleanOption(option =>
+      option
+        .setName("plain_text")
+        .setDescription("Send as normal text instead of an embed")
+        .setRequired(false)
+    )
+
     .setDefaultMemberPermissions(
       PermissionFlagsBits.Administrator
     )
@@ -142,7 +152,7 @@ client.on(
   Events.GuildCreate,
   guild => {
     console.log(
-      `➕ Joined server: ${guild.name} (${guild.id})`
+      `➕ Joined ${guild.name} (${guild.id})`
     );
 
     updateBotStatus();
@@ -157,7 +167,7 @@ client.on(
   Events.GuildDelete,
   guild => {
     console.log(
-      `➖ Left server: ${guild.name} (${guild.id})`
+      `➖ Left ${guild.name} (${guild.id})`
     );
 
     updateBotStatus();
@@ -245,6 +255,31 @@ client.on(
           interaction.options.getString(
             "title"
           );
+
+        const plainText =
+          interaction.options.getBoolean(
+            "plain_text"
+          ) || false;
+
+        /* =========================
+           PLAIN TEXT
+        ========================= */
+
+        if (plainText) {
+
+          await interaction.channel.send({
+            content: message
+          });
+
+          return interaction.reply({
+            content: "✅ Plain text message sent!",
+            ephemeral: true
+          });
+        }
+
+        /* =========================
+           EMBED
+        ========================= */
 
         const embed = botEmbed({
           title: title || null,
