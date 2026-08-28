@@ -8,7 +8,10 @@ const {
   REST,
   Routes,
   SlashCommandBuilder,
-  ActivityType
+  ActivityType,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  EmbedBuilder
 } = require("discord.js");
 
 const setup = require("./setupWizard");
@@ -43,7 +46,6 @@ const commands = [
   new SlashCommandBuilder()
     .setName("embed")
     .setDescription("Send an embed or plain text message")
-
     .addStringOption(option =>
       option
         .setName("message")
@@ -51,7 +53,6 @@ const commands = [
         .setRequired(true)
         .setMaxLength(4000)
     )
-
     .addStringOption(option =>
       option
         .setName("title")
@@ -59,17 +60,20 @@ const commands = [
         .setRequired(false)
         .setMaxLength(256)
     )
-
     .addBooleanOption(option =>
       option
         .setName("plain_text")
         .setDescription("Send as normal text instead of an embed")
         .setRequired(false)
     )
-
     .setDefaultMemberPermissions(
       PermissionFlagsBits.Administrator
     )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("help")
+    .setDescription("Get help using the bot")
     .toJSON()
 ];
 
@@ -96,7 +100,7 @@ function updateBotStatus() {
 }
 
 /* =========================
-   REGISTER GLOBAL COMMANDS
+   REGISTER COMMANDS
 ========================= */
 
 async function registerCommands() {
@@ -185,7 +189,158 @@ client.on(
     try {
 
       /* =========================
-         /setup
+         /HELP
+      ========================= */
+
+      if (
+        interaction.isChatInputCommand() &&
+        interaction.commandName === "help"
+      ) {
+
+        const helpEmbed = new EmbedBuilder()
+          .setTitle("📚 Glaze Bot Help")
+          .setDescription(
+            "Select an option below to see how to use that feature."
+          )
+          .setFooter({
+            text: "dc in bio"
+          });
+
+        const menu =
+          new StringSelectMenuBuilder()
+            .setCustomId("help:menu")
+            .setPlaceholder(
+              "Select what you need help with..."
+            )
+            .addOptions(
+              {
+                label: "Ticket Setup",
+                description:
+                  "Learn how to set up your ticket panel.",
+                value: "setup",
+                emoji: "🎫"
+              },
+              {
+                label: "Embeds",
+                description:
+                  "Learn how to send embeds or plain text.",
+                value: "embed",
+                emoji: "📢"
+              }
+            );
+
+        const row =
+          new ActionRowBuilder()
+            .addComponents(menu);
+
+        return interaction.reply({
+          embeds: [helpEmbed],
+          components: [row],
+          ephemeral: true
+        });
+      }
+
+      /* =========================
+         HELP DROPDOWN
+      ========================= */
+
+      if (
+        interaction.isStringSelectMenu() &&
+        interaction.customId === "help:menu"
+      ) {
+
+        const selected =
+          interaction.values[0];
+
+        /* =========================
+           SETUP HELP
+        ========================= */
+
+        if (selected === "setup") {
+
+          const embed =
+            new EmbedBuilder()
+              .setTitle("🎫 Ticket Setup")
+              .setDescription(
+                "**Step 1 — Start Setup**\n" +
+                "Use `/setup` in your server.\n\n" +
+
+                "**Step 2 — Panel**\n" +
+                "Enter the panel title and description.\n\n" +
+
+                "**Step 3 — Ticket Style**\n" +
+                "Choose whether your ticket options use **buttons** or a **dropdown**.\n\n" +
+
+                "**Step 4 — Ticket Options**\n" +
+                "Add your first ticket option. The first option is required. " +
+                "You can then add up to 10 additional optional options.\n\n" +
+
+                "**Step 5 — Category**\n" +
+                "Choose the category where tickets of that type should be created. " +
+                "The category is optional.\n\n" +
+
+                "**Step 6 — Ticket Settings**\n" +
+                "Choose the transcript channel, staff role and maximum number of tickets " +
+                "a user can have open.\n\n" +
+
+                "**Step 7 — Publish**\n" +
+                "Review everything and publish your ticket panel.\n\n" +
+
+                "🎉 Your ticket panel is now ready!"
+              )
+              .setFooter({
+                text: "dc in bio"
+              });
+
+          return interaction.update({
+            embeds: [embed],
+            components: []
+          });
+        }
+
+        /* =========================
+           EMBED HELP
+        ========================= */
+
+        if (selected === "embed") {
+
+          const embed =
+            new EmbedBuilder()
+              .setTitle("📢 Embeds")
+              .setDescription(
+                "**Step 1 — Start the command**\n" +
+                "Use `/embed`.\n\n" +
+
+                "**Step 2 — Add your message**\n" +
+                "The `message` option is required. This is the main text inside your embed.\n\n" +
+
+                "**Step 3 — Add a title**\n" +
+                "The `title` option is optional. Leave it empty if you don't want a title.\n\n" +
+
+                "**Step 4 — Choose plain text**\n" +
+                "Set `plain_text` to **True** if you want the bot to send a normal message instead of an embed.\n\n" +
+
+                "**Example embed:**\n" +
+                "`/embed title: Welcome message: Welcome to the server!`\n\n" +
+
+                "**Example plain text:**\n" +
+                "`/embed message: Welcome everyone! plain_text: True`\n\n" +
+
+                "💡 Only users with **Administrator** permission can use `/embed`."
+              )
+              .setFooter({
+                text: "dc in bio"
+              });
+
+          return interaction.update({
+            embeds: [embed],
+            components: []
+          });
+        }
+      }
+
+      /* =========================
+         /SETUP
       ========================= */
 
       if (
@@ -217,7 +372,7 @@ client.on(
       }
 
       /* =========================
-         /embed
+         /EMBED
       ========================= */
 
       if (
@@ -272,7 +427,8 @@ client.on(
           });
 
           return interaction.reply({
-            content: "✅ Plain text message sent!",
+            content:
+              "✅ Plain text message sent!",
             ephemeral: true
           });
         }
@@ -291,7 +447,8 @@ client.on(
         });
 
         return interaction.reply({
-          content: "✅ Embed sent!",
+          content:
+            "✅ Embed sent!",
           ephemeral: true
         });
       }
@@ -305,7 +462,7 @@ client.on(
       }
 
       /* =========================
-         BUTTONS / MENUS / MODALS
+         TICKET INTERACTIONS
       ========================= */
 
       if (
