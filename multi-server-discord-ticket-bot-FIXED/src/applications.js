@@ -1065,157 +1065,129 @@ async function finishApplication(
  * MAIN HANDLER
  * =========================
  */
+async function handleDmMessage(message) {
+  try {
+    if (message.author.bot) {
+      return;
+    }
 
-async function handle(
-  interaction
-) {
-  /*
-   * /app setup
-   */
+    if (message.guild) {
+      return;
+    }
 
-  if (
-    interaction.isChatInputCommand() &&
-    interaction.commandName === "app"
-  ) {
-    if (
-      interaction.options.getSubcommand() ===
-      "setup"
-    ) {
-      return startSetup(
-        interaction
+    const userId = message.author.id;
+
+    console.log(
+      `📩 DM received from ${userId}: ${message.content}`
+    );
+
+    const userSessions = [];
+
+    for (const [key, session] of dmSessions.entries()) {
+      if (session.userId === userId) {
+        userSessions.push([key, session]);
+      }
+    }
+
+    if (userSessions.length === 0) {
+      console.log(
+        `⚠️ No application session found for ${userId}`
+      );
+      return;
+    }
+
+    const [key, session] = userSessions[0];
+
+    const app = db.getApplication(
+      session.appId,
+      session.guildId
+    );
+
+    if (!app) {
+      console.log(
+        `❌ Application ${session.appId} no longer exists`
+      );
+
+      dmSessions.delete(key);
+
+      await message.channel.send({
+        embeds: [
+          botEmbed({
+            title: "❌ Application Error",
+            description:
+              "This application no longer exists."
+          })
+        ]
+      });
+
+      return;
+    }
+
+    const question = app.questions[session.index];
+
+    if (!question) {
+      console.log(
+        `✅ No more questions for application ${app.id}`
+      );
+
+      return finishApplication(
+        message.channel,
+        app,
+        session
       );
     }
-  }
 
-  /*
-   * Apply button
-   */
+    if (question.answerType !== "sentence") {
+      console.log(
+        `⚠️ Expected selection answer, not sentence`
+      );
+      return;
+    }
 
-  if (
-    interaction.isButton() &&
-    interaction.customId.startsWith(
-      "application:start:"
-    )
-  ) {
-    return startApplication(
-      interaction,
-      Number(
-        interaction.customId
-          .split(":")
-          .pop()
-      )
-    );
-  }
+    const answer = message.content.trim();
 
-  /*
-   * Cancel application
-   */
-
-  if (
-    interaction.isButton() &&
-    interaction.customId.startsWith(
-      "appdm:cancel:"
-    )
-  ) {
-    return handleCancel(
-      interaction
-    );
-  }
-
-  /*
-   * Selection answer
-   */
-
-  if (
-    interaction.isStringSelectMenu() &&
-    interaction.customId.startsWith(
-      "appdm:select:"
-    )
-  ) {
-    return handleSelection(
-      interaction
-    );
-  }
-
-  /*
-   * Setup interactions
-   */
-
-  if (
-    interaction.customId?.startsWith(
-      "appsetup:"
-    )
-  ) {
-    return handleSetup(
-      interaction
-    );
-  }
-
-  /*
-   * Accept / Deny
-   */
-
-  if (
-    interaction.isButton() &&
-    (
-      interaction.customId.startsWith(
-        "app:accept:"
-      ) ||
-      interaction.customId.startsWith(
-        "app:deny:"
-      )
-    )
-  ) {
-    const parts =
-      interaction.customId.split(":");
-
-    const decision =
-      parts[1];
-
-    const userId =
-      parts[2];
-
-    if (
-      !interaction.memberPermissions?.has(
-        PermissionFlagsBits.ManageChannels
-      )
-    ) {
-      return interaction.reply({
-        content:
-          "❌ You need Manage Channels to manage applications.",
-        ephemeral: true
+    if (!answer) {
+      return message.channel.send({
+        content: "❌ Please enter an answer."
       });
     }
 
-    await interaction.update({
-      components: []
+    session.answers.push({
+      question: question.question,
+      answer: answer
     });
 
-    const user =
-      await interaction.client.users
-        .fetch(userId)
-        .catch(() => null);
+    console.log(
+      `✅ Answer saved for question ${session.index + 1}`
+    );
 
-    if (user) {
-      await user.send({
-        embeds: [
-          botEmbed({
-            title:
-              decision === "accept"
-                ? "✅ Application Accepted"
-                : "❌ Application Denied",
-            description:
-              `Your application has been **${
-                decision === "accept"
-                  ? "accepted"
-                  : "denied"
-              }**.`
-          })
-        ]
-      }).catch(() => {});
-    }
+    session.index++;
 
-    return;
+    console.log(
+      `➡️ Moving to question ${session.index + 1}`
+    );
+
+    return sendQuestion(
+      message.channel,
+      app,
+      session
+    );
+
+  } catch (error) {
+    console.error(
+      "❌ DM application answer error:",
+      error
+    );
+
+    await message.channel.send({
+      embeds: [
+        botEmbed({
+          title: "❌ Application Error",
+          description:
+            "Something went wrong while processing your answer. Please start the application again."
+        })
+      ]
+    }).catch(() => {});
   }
 }
 
