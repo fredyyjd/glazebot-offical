@@ -12,17 +12,10 @@ const {
 } = require("discord.js");
 
 const db = require("./db");
+const { botEmbed } = require("./utils");
 
 const setupSessions = new Map();
 const dmSessions = new Map();
-
-function botEmbed({ title, description }) {
-  return new EmbedBuilder()
-    .setTitle(title)
-    .setDescription(description)
-    .setFooter({ text: "dc in bio" })
-    .setTimestamp();
-}
 
 function setupKey(interaction) {
   return `${interaction.guildId}:${interaction.user.id}`;
@@ -32,10 +25,10 @@ function dmKey(userId, appId) {
   return `${userId}:${appId}`;
 }
 
-function cancelRow(appId) {
+function cancelRow() {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`appdm:cancel:${appId}`)
+      .setCustomId("appsetup:cancel")
       .setLabel("Cancel")
       .setEmoji("❌")
       .setStyle(ButtonStyle.Danger)
@@ -85,8 +78,9 @@ async function startSetup(interaction) {
   }
 
   if (
-    !interaction.memberPermissions ||
-    !interaction.memberPermissions.has(PermissionFlagsBits.Administrator)
+    !interaction.memberPermissions?.has(
+      PermissionFlagsBits.Administrator
+    )
   ) {
     return interaction.reply({
       content: "❌ You need Administrator permission to use this.",
@@ -137,14 +131,25 @@ async function startSetup(interaction) {
 }
 
 async function handleSetup(interaction) {
-  const session = setupSessions.get(setupKey(interaction));
+  const key = setupKey(interaction);
+  const session = setupSessions.get(key);
 
   if (!session) {
-    return interaction.reply({
-      content: "❌ This setup session expired. Run `/app setup` again.",
-      ephemeral: true
-    });
+    if (!interaction.replied && !interaction.deferred) {
+      return interaction.reply({
+        content: "❌ This setup session expired. Run `/app setup` again.",
+        ephemeral: true
+      });
+    }
+
+    return;
   }
+
+  /*
+   * =========================
+   * BASIC SETUP MODAL
+   * =========================
+   */
 
   if (
     interaction.isModalSubmit() &&
@@ -173,8 +178,63 @@ async function handleSetup(interaction) {
     session.description = description;
     session.count = count;
 
-    return interaction.showModal(questionModal(1));
+    /*
+     * IMPORTANT:
+     * We CANNOT call showModal() here because this is
+     * a modal submission.
+     *
+     * We send a button instead.
+     */
+
+    return interaction.reply({
+      embeds: [
+        botEmbed({
+          title: "Application Questions",
+          description:
+            `**${title}**\n\n` +
+            `You need to create **${count} question${count === 1 ? "" : "s"}**.\n\n` +
+            `Click **Start** to create Question 1.`
+        })
+      ],
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId("appsetup:startquestions")
+            .setLabel("Start")
+            .setEmoji("📝")
+            .setStyle(ButtonStyle.Success),
+
+          new ButtonBuilder()
+            .setCustomId("appsetup:cancel")
+            .setLabel("Cancel")
+            .setEmoji("❌")
+            .setStyle(ButtonStyle.Danger)
+        )
+      ],
+      ephemeral: true
+    });
   }
+
+  /*
+   * =========================
+   * START QUESTIONS BUTTON
+   * =========================
+   */
+
+  if (
+    interaction.isButton() &&
+    interaction.customId === "appsetup:startquestions"
+  ) {
+    return interaction.showModal(
+      questionModal(1)
+    );
+  }
+
+  /*
+   * =========================
+   * QUESTION MODAL
+   * =========================
+   */
 
   if (
     interaction.isModalSubmit() &&
@@ -198,7 +258,8 @@ async function handleSetup(interaction) {
         botEmbed({
           title: `Question ${questionNumber}`,
           description:
-            `**${question}**\n\nChoose the type of answer applicants should give.`
+            `**${question}**\n\n` +
+            "Choose the type of answer applicants should give."
         })
       ],
       components: [
@@ -222,12 +283,19 @@ async function handleSetup(interaction) {
           new ButtonBuilder()
             .setCustomId("appsetup:cancel")
             .setLabel("Cancel")
+            .setEmoji("❌")
             .setStyle(ButtonStyle.Danger)
         )
       ],
       ephemeral: true
     });
   }
+
+  /*
+   * =========================
+   * ANSWER TYPE
+   * =========================
+   */
 
   if (
     interaction.isButton() &&
@@ -245,16 +313,36 @@ async function handleSetup(interaction) {
 
     if (type === "selection") {
       session.currentQuestion.answerType = "selection";
-      return interaction.showModal(optionsModal());
+
+      /*
+       * This IS a button interaction,
+       * so showModal() is allowed here.
+       */
+
+      return interaction.showModal(
+        optionsModal()
+      );
     }
 
     session.currentQuestion.answerType = "sentence";
 
-    session.questions.push(session.currentQuestion);
+    session.questions.push(
+      session.currentQuestion
+    );
+
     session.currentQuestion = null;
 
-    return nextStep(interaction, session);
+    return nextStep(
+      interaction,
+      session
+    );
   }
+
+  /*
+   * =========================
+   * SELECTION OPTIONS MODAL
+   * =========================
+   */
 
   if (
     interaction.isModalSubmit() &&
@@ -276,7 +364,8 @@ async function handleSetup(interaction) {
     if (options.length < 2 || options.length > 25) {
       return interaction.reply({
         content:
-          "❌ You need between 2 and 25 options separated by commas.\n\nExample: `Yes, No, Maybe`",
+          "❌ You need between 2 and 25 options separated by commas.\n\n" +
+          "Example: `Yes, No, Maybe`",
         ephemeral: true
       });
     }
@@ -284,11 +373,23 @@ async function handleSetup(interaction) {
     session.currentQuestion.answerType = "selection";
     session.currentQuestion.options = options;
 
-    session.questions.push(session.currentQuestion);
+    session.questions.push(
+      session.currentQuestion
+    );
+
     session.currentQuestion = null;
 
-    return nextStep(interaction, session);
+    return nextStep(
+      interaction,
+      session
+    );
   }
+
+  /*
+   * =========================
+   * NEXT QUESTION
+   * =========================
+   */
 
   if (
     interaction.isButton() &&
@@ -296,18 +397,37 @@ async function handleSetup(interaction) {
   ) {
     if (session.questions.length < session.count) {
       return interaction.showModal(
-        questionModal(session.questions.length + 1)
+        questionModal(
+          session.questions.length + 1
+        )
       );
     }
 
-    return showDestination(interaction, session);
+    return showDestination(
+      interaction,
+      session
+    );
   }
+
+  /*
+   * =========================
+   * CANCEL
+   * =========================
+   */
 
   if (
     interaction.isButton() &&
     interaction.customId === "appsetup:cancel"
   ) {
-    setupSessions.delete(setupKey(interaction));
+    setupSessions.delete(key);
+
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply({
+        content: "✅ Application setup cancelled.",
+        embeds: [],
+        components: []
+      });
+    }
 
     return interaction.update({
       content: "✅ Application setup cancelled.",
@@ -315,6 +435,12 @@ async function handleSetup(interaction) {
       components: []
     });
   }
+
+  /*
+   * =========================
+   * DESTINATION CHANNEL
+   * =========================
+   */
 
   if (
     interaction.isChannelSelectMenu() &&
@@ -358,7 +484,7 @@ async function handleSetup(interaction) {
         ]
       });
 
-      setupSessions.delete(setupKey(interaction));
+      setupSessions.delete(key);
 
       return interaction.update({
         embeds: [
@@ -372,27 +498,39 @@ async function handleSetup(interaction) {
         components: []
       });
     } catch (error) {
-      console.error("Application creation error:", error);
+      console.error(
+        "Application creation error:",
+        error
+      );
 
       return interaction.reply({
         content:
-          "❌ I couldn't save the application. Check the console for the error.",
+          "❌ I couldn't save the application. Check the Railway logs.",
         ephemeral: true
       });
     }
   }
 }
 
+/*
+ * =========================
+ * NEXT STEP
+ * =========================
+ */
+
 async function nextStep(interaction, session) {
-  if (session.questions.length < session.count) {
-    return interaction.update({
+  if (
+    session.questions.length <
+    session.count
+  ) {
+    return interaction.reply({
       embeds: [
         botEmbed({
-          title: `Question ${session.questions.length} Complete`,
+          title:
+            `Question ${session.questions.length} Complete`,
           description:
-            `Click **Next** to create question ${
-              session.questions.length + 1
-            } of ${session.count}.`
+            `Click **Next** to create question ` +
+            `${session.questions.length + 1} of ${session.count}.`
         })
       ],
       components: [
@@ -400,22 +538,37 @@ async function nextStep(interaction, session) {
           new ButtonBuilder()
             .setCustomId("appsetup:next")
             .setLabel("Next")
+            .setEmoji("➡️")
             .setStyle(ButtonStyle.Success),
 
           new ButtonBuilder()
             .setCustomId("appsetup:cancel")
             .setLabel("Cancel")
+            .setEmoji("❌")
             .setStyle(ButtonStyle.Danger)
         )
-      ]
+      ],
+      ephemeral: true
     });
   }
 
-  return showDestination(interaction, session);
+  return showDestination(
+    interaction,
+    session
+  );
 }
 
-async function showDestination(interaction, session) {
-  return interaction.update({
+/*
+ * =========================
+ * DESTINATION
+ * =========================
+ */
+
+async function showDestination(
+  interaction,
+  session
+) {
+  return interaction.reply({
     embeds: [
       botEmbed({
         title: "Application Destination",
@@ -428,20 +581,33 @@ async function showDestination(interaction, session) {
       new ActionRowBuilder().addComponents(
         new ChannelSelectMenuBuilder()
           .setCustomId("appsetup:destination")
-          .setPlaceholder("Select application channel")
+          .setPlaceholder(
+            "Select application channel"
+          )
           .setChannelTypes(0)
       ),
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("appsetup:cancel")
           .setLabel("Cancel")
+          .setEmoji("❌")
           .setStyle(ButtonStyle.Danger)
       )
-    ]
+    ],
+    ephemeral: true
   });
 }
 
-async function startApplication(interaction, appId) {
+/*
+ * =========================
+ * START APPLICATION
+ * =========================
+ */
+
+async function startApplication(
+  interaction,
+  appId
+) {
   const app = db.getApplication(
     appId,
     interaction.guildId
@@ -449,13 +615,15 @@ async function startApplication(interaction, appId) {
 
   if (!app) {
     return interaction.reply({
-      content: "❌ This application no longer exists.",
+      content:
+        "❌ This application no longer exists.",
       ephemeral: true
     });
   }
 
   try {
-    const dm = await interaction.user.createDM();
+    const dm =
+      await interaction.user.createDM();
 
     const session = {
       appId,
@@ -466,18 +634,29 @@ async function startApplication(interaction, appId) {
     };
 
     dmSessions.set(
-      dmKey(interaction.user.id, appId),
+      dmKey(
+        interaction.user.id,
+        appId
+      ),
       session
     );
 
-    await sendQuestion(dm, app, session);
+    await sendQuestion(
+      dm,
+      app,
+      session
+    );
 
     return interaction.reply({
-      content: "📬 Check your DMs to complete the application!",
+      content:
+        "📬 Check your DMs to complete the application!",
       ephemeral: true
     });
   } catch (error) {
-    console.error("Application DM error:", error);
+    console.error(
+      "Application DM error:",
+      error
+    );
 
     return interaction.reply({
       content:
@@ -487,82 +666,156 @@ async function startApplication(interaction, appId) {
   }
 }
 
-async function sendQuestion(dm, app, session) {
-  const question = app.questions[session.index];
+/*
+ * =========================
+ * SEND QUESTION
+ * =========================
+ */
+
+async function sendQuestion(
+  dm,
+  app,
+  session
+) {
+  const question =
+    app.questions[session.index];
 
   if (!question) {
-    return finishApplication(dm, app, session);
+    return finishApplication(
+      dm,
+      app,
+      session
+    );
   }
 
-  const embed = botEmbed({
-    title:
-      `${app.name} — Question ${session.index + 1}/${app.questions.length}`,
-    description: question.question
-  });
+  const embed =
+    botEmbed({
+      title:
+        `${app.name} — Question ` +
+        `${session.index + 1}/${app.questions.length}`,
+      description:
+        question.question
+    });
 
-  if (question.answerType === "selection") {
-    const menu = new StringSelectMenuBuilder()
-      .setCustomId(
-        `appdm:select:${app.id}:${session.index}`
-      )
-      .setPlaceholder("Select your answer...")
-      .addOptions(
-        question.options.map((option, index) => ({
-          label: option.slice(0, 100),
-          value: String(index)
-        }))
-      );
+  if (
+    question.answerType ===
+    "selection"
+  ) {
+    const menu =
+      new StringSelectMenuBuilder()
+        .setCustomId(
+          `appdm:select:${app.id}:${session.index}`
+        )
+        .setPlaceholder(
+          "Select your answer..."
+        )
+        .addOptions(
+          question.options.map(
+            (option, index) => ({
+              label:
+                option.slice(0, 100),
+              value:
+                String(index)
+            })
+          )
+        );
 
     return dm.send({
       embeds: [embed],
       components: [
-        new ActionRowBuilder().addComponents(menu),
-        cancelRow(app.id)
+        new ActionRowBuilder()
+          .addComponents(menu),
+        new ActionRowBuilder()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId(
+                `appdm:cancel:${app.id}`
+              )
+              .setLabel("Cancel")
+              .setEmoji("❌")
+              .setStyle(
+                ButtonStyle.Danger
+              )
+          )
       ]
     });
   }
 
   return dm.send({
     embeds: [embed],
-    components: [cancelRow(app.id)]
+    components: [
+      new ActionRowBuilder()
+        .addComponents(
+          new ButtonBuilder()
+            .setCustomId(
+              `appdm:cancel:${app.id}`
+            )
+            .setLabel("Cancel")
+            .setEmoji("❌")
+            .setStyle(
+              ButtonStyle.Danger
+            )
+        )
+    ]
   });
 }
 
-async function handleSelection(interaction) {
-  const parts = interaction.customId.split(":");
+/*
+ * =========================
+ * SELECTION ANSWER
+ * =========================
+ */
 
-  const appId = Number(parts[2]);
-  const index = Number(parts[3]);
+async function handleSelection(
+  interaction
+) {
+  const parts =
+    interaction.customId.split(":");
 
-  const key = dmKey(
-    interaction.user.id,
-    appId
-  );
+  const appId =
+    Number(parts[2]);
 
-  const session = dmSessions.get(key);
+  const index =
+    Number(parts[3]);
 
-  if (!session || session.index !== index) {
+  const key =
+    dmKey(
+      interaction.user.id,
+      appId
+    );
+
+  const session =
+    dmSessions.get(key);
+
+  if (
+    !session ||
+    session.index !== index
+  ) {
     return interaction.reply({
-      content: "❌ This application session has expired.",
+      content:
+        "❌ This application session has expired.",
       ephemeral: true
     });
   }
 
-  const app = db.getApplication(
-    appId,
-    session.guildId
-  );
+  const app =
+    db.getApplication(
+      appId,
+      session.guildId
+    );
 
   if (!app) {
     dmSessions.delete(key);
 
     return interaction.reply({
-      content: "❌ This application no longer exists.",
+      content:
+        "❌ This application no longer exists.",
       ephemeral: true
     });
   }
 
-  const question = app.questions[index];
+  const question =
+    app.questions[index];
 
   const answer =
     question.options[
@@ -570,7 +823,8 @@ async function handleSelection(interaction) {
     ];
 
   session.answers.push({
-    question: question.question,
+    question:
+      question.question,
     answer
   });
 
@@ -579,8 +833,8 @@ async function handleSelection(interaction) {
   await interaction.update({
     embeds: [
       botEmbed({
-        title: "✅ Answer Saved",
-        description: "Your answer has been saved."
+        description:
+          "✅ Answer saved!"
       })
     ],
     components: []
@@ -593,22 +847,34 @@ async function handleSelection(interaction) {
   );
 }
 
-async function handleCancel(interaction) {
-  const appId = Number(
-    interaction.customId.split(":")[2]
-  );
+/*
+ * =========================
+ * CANCEL APPLICATION
+ * =========================
+ */
 
-  const key = dmKey(
-    interaction.user.id,
-    appId
-  );
+async function handleCancel(
+  interaction
+) {
+  const appId =
+    Number(
+      interaction.customId
+        .split(":")[2]
+    );
+
+  const key =
+    dmKey(
+      interaction.user.id,
+      appId
+    );
 
   dmSessions.delete(key);
 
   return interaction.update({
     embeds: [
       botEmbed({
-        title: "❌ Application Cancelled",
+        title:
+          "❌ Application Cancelled",
         description:
           "Your application has been cancelled."
       })
@@ -617,7 +883,15 @@ async function handleCancel(interaction) {
   });
 }
 
-async function handleDmMessage(message) {
+/*
+ * =========================
+ * DM SENTENCE ANSWERS
+ * =========================
+ */
+
+async function handleDmMessage(
+  message
+) {
   if (
     message.author.bot ||
     message.guild
@@ -625,15 +899,22 @@ async function handleDmMessage(message) {
     return;
   }
 
-  for (const [key, session] of dmSessions) {
-    if (session.userId !== message.author.id) {
+  for (
+    const [key, session]
+    of dmSessions
+  ) {
+    if (
+      session.userId !==
+      message.author.id
+    ) {
       continue;
     }
 
-    const app = db.getApplication(
-      session.appId,
-      session.guildId
-    );
+    const app =
+      db.getApplication(
+        session.appId,
+        session.guildId
+      );
 
     if (!app) {
       dmSessions.delete(key);
@@ -641,18 +922,23 @@ async function handleDmMessage(message) {
     }
 
     const question =
-      app.questions[session.index];
+      app.questions[
+        session.index
+      ];
 
     if (
       !question ||
-      question.answerType !== "sentence"
+      question.answerType !==
+        "sentence"
     ) {
       return;
     }
 
     session.answers.push({
-      question: question.question,
-      answer: message.content
+      question:
+        question.question,
+      answer:
+        message.content
     });
 
     session.index++;
@@ -664,6 +950,12 @@ async function handleDmMessage(message) {
     );
   }
 }
+
+/*
+ * =========================
+ * FINISH APPLICATION
+ * =========================
+ */
 
 async function finishApplication(
   dm,
@@ -679,7 +971,8 @@ async function finishApplication(
     return dm.send({
       embeds: [
         botEmbed({
-          title: "❌ Application Error",
+          title:
+            "❌ Application Error",
           description:
             "I couldn't find the server this application belongs to."
         })
@@ -692,49 +985,57 @@ async function finishApplication(
       app.destination_channel_id
     );
 
-  const embed = new EmbedBuilder()
-    .setTitle(`📝 ${app.name}`)
-    .setDescription(
-      `Application from ${dm.recipient.tag}`
-    )
-    .addFields(
-      session.answers.map((item, index) => ({
-        name:
-          `${index + 1}. ${item.question}`.slice(
-            0,
-            256
-          ),
-        value:
-          String(item.answer).slice(
-            0,
-            1024
-          )
-      }))
-    )
-    .setFooter({
-      text: "dc in bio"
-    })
-    .setTimestamp();
+  const embed =
+    new EmbedBuilder()
+      .setTitle(
+        `📝 ${app.name}`
+      )
+      .setDescription(
+        `Application from ${dm.recipient}`
+      )
+      .addFields(
+        session.answers.map(
+          (item, index) => ({
+            name:
+              `${index + 1}. ${item.question}`
+                .slice(0, 256),
+            value:
+              String(item.answer)
+                .slice(0, 1024)
+          })
+        )
+      )
+      .setFooter({
+        text: "dc in bio"
+      })
+      .setTimestamp();
 
-  if (channel && channel.isTextBased()) {
+  if (
+    channel?.isTextBased()
+  ) {
     await channel.send({
       embeds: [embed],
       components: [
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(
-              `app:accept:${session.userId}:${app.id}`
-            )
-            .setLabel("Accept")
-            .setStyle(ButtonStyle.Success),
+        new ActionRowBuilder()
+          .addComponents(
+            new ButtonBuilder()
+              .setCustomId(
+                `app:accept:${session.userId}:${app.id}`
+              )
+              .setLabel("Accept")
+              .setStyle(
+                ButtonStyle.Success
+              ),
 
-          new ButtonBuilder()
-            .setCustomId(
-              `app:deny:${session.userId}:${app.id}`
-            )
-            .setLabel("Deny")
-            .setStyle(ButtonStyle.Danger)
-        )
+            new ButtonBuilder()
+              .setCustomId(
+                `app:deny:${session.userId}:${app.id}`
+              )
+              .setLabel("Deny")
+              .setStyle(
+                ButtonStyle.Danger
+              )
+          )
       ]
     });
   }
@@ -749,7 +1050,8 @@ async function finishApplication(
   return dm.send({
     embeds: [
       botEmbed({
-        title: "✅ Application Submitted",
+        title:
+          "✅ Application Submitted",
         description:
           `Your **${app.name}** application has been submitted successfully.`
       })
@@ -758,67 +1060,123 @@ async function finishApplication(
   });
 }
 
-async function handle(interaction) {
+/*
+ * =========================
+ * MAIN HANDLER
+ * =========================
+ */
+
+async function handle(
+  interaction
+) {
+  /*
+   * /app setup
+   */
+
   if (
     interaction.isChatInputCommand() &&
     interaction.commandName === "app"
   ) {
     if (
-      interaction.options.getSubcommand() === "setup"
+      interaction.options.getSubcommand() ===
+      "setup"
     ) {
-      return startSetup(interaction);
+      return startSetup(
+        interaction
+      );
     }
   }
 
+  /*
+   * Apply button
+   */
+
   if (
     interaction.isButton() &&
-    interaction.customId.startsWith("application:start:")
+    interaction.customId.startsWith(
+      "application:start:"
+    )
   ) {
     return startApplication(
       interaction,
       Number(
-        interaction.customId.split(":").pop()
+        interaction.customId
+          .split(":")
+          .pop()
       )
     );
   }
 
+  /*
+   * Cancel application
+   */
+
   if (
     interaction.isButton() &&
-    interaction.customId.startsWith("appdm:cancel:")
+    interaction.customId.startsWith(
+      "appdm:cancel:"
+    )
   ) {
-    return handleCancel(interaction);
+    return handleCancel(
+      interaction
+    );
   }
+
+  /*
+   * Selection answer
+   */
 
   if (
     interaction.isStringSelectMenu() &&
-    interaction.customId.startsWith("appdm:select:")
+    interaction.customId.startsWith(
+      "appdm:select:"
+    )
   ) {
-    return handleSelection(interaction);
+    return handleSelection(
+      interaction
+    );
   }
 
+  /*
+   * Setup interactions
+   */
+
   if (
-    interaction.customId &&
-    interaction.customId.startsWith("appsetup:")
+    interaction.customId?.startsWith(
+      "appsetup:"
+    )
   ) {
-    return handleSetup(interaction);
+    return handleSetup(
+      interaction
+    );
   }
+
+  /*
+   * Accept / Deny
+   */
 
   if (
     interaction.isButton() &&
     (
-      interaction.customId.startsWith("app:accept:") ||
-      interaction.customId.startsWith("app:deny:")
+      interaction.customId.startsWith(
+        "app:accept:"
+      ) ||
+      interaction.customId.startsWith(
+        "app:deny:"
+      )
     )
   ) {
     const parts =
       interaction.customId.split(":");
 
-    const decision = parts[1];
-    const userId = parts[2];
+    const decision =
+      parts[1];
+
+    const userId =
+      parts[2];
 
     if (
-      !interaction.memberPermissions ||
-      !interaction.memberPermissions.has(
+      !interaction.memberPermissions?.has(
         PermissionFlagsBits.ManageChannels
       )
     ) {
