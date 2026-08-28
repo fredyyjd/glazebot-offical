@@ -90,7 +90,7 @@ function updateBotStatus() {
     status: "online",
     activities: [
       {
-        name: `${serverCount} server${serverCount === 1 ? "" : "s"}`,
+        name: "/help | glazebot.netlify.app",
         type: ActivityType.Watching
       }
     ]
