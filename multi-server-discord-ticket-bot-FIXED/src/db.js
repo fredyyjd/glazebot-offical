@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS panel_options (
   emoji TEXT,
   style INTEGER NOT NULL DEFAULT 1,
   category_id TEXT,
-  FOREIGN KEY(guild_id) REFERENCES guild_configs(guild_id) ON DELETE CASCADE,
+  FOREIGN KEY(guild_id)
+    REFERENCES guild_configs(guild_id)
+    ON DELETE CASCADE,
   UNIQUE(guild_id, position)
 );
 
@@ -40,32 +42,42 @@ CREATE TABLE IF NOT EXISTS tickets (
   status TEXT NOT NULL DEFAULT 'open',
   created_at INTEGER NOT NULL,
   closed_at INTEGER,
-  FOREIGN KEY(guild_id) REFERENCES guild_configs(guild_id) ON DELETE CASCADE,
-  FOREIGN KEY(option_id) REFERENCES panel_options(id) ON DELETE SET NULL
+  FOREIGN KEY(guild_id)
+    REFERENCES guild_configs(guild_id)
+    ON DELETE CASCADE,
+  FOREIGN KEY(option_id)
+    REFERENCES panel_options(id)
+    ON DELETE SET NULL
 );
 
-CREATE TABLE IF NOT EXISTS applications (
+CREATE TABLE IF NOT EXISTS backups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   guild_id TEXT NOT NULL,
   name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  destination_channel_id TEXT NOT NULL,
+  data TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS application_questions (
+CREATE TABLE IF NOT EXISTS analytics_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  application_id INTEGER NOT NULL,
-  position INTEGER NOT NULL,
-  question TEXT NOT NULL,
-  answer_type TEXT NOT NULL CHECK(answer_type IN ('sentence','selection')),
-  options TEXT,
-  FOREIGN KEY(application_id) REFERENCES applications(id) ON DELETE CASCADE,
-  UNIQUE(application_id, position)
+  guild_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  user_id TEXT,
+  created_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_backups_guild
+ON backups(guild_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_analytics_guild_time
+ON analytics_events(guild_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_analytics_type
+ON analytics_events(guild_id, type, created_at);
 `);
 
 const queries = {
+
   getConfig: db.prepare(
     "SELECT * FROM guild_configs WHERE guild_id = ?"
   ),
@@ -76,7 +88,14 @@ const queries = {
 
   insertOption: db.prepare(`
     INSERT INTO panel_options
-      (guild_id, position, label, emoji, style, category_id)
+      (
+        guild_id,
+        position,
+        label,
+        emoji,
+        style,
+        category_id
+      )
     VALUES (?, ?, ?, ?, ?, ?)
   `),
 
@@ -90,7 +109,8 @@ const queries = {
   getOption: db.prepare(`
     SELECT *
     FROM panel_options
-    WHERE id = ? AND guild_id = ?
+    WHERE id = ?
+      AND guild_id = ?
   `),
 
   upsertConfig: db.prepare(`
@@ -112,15 +132,32 @@ const queries = {
 
     ON CONFLICT(guild_id)
     DO UPDATE SET
-      panel_channel_id = excluded.panel_channel_id,
-      panel_message_id = excluded.panel_message_id,
-      panel_title = excluded.panel_title,
-      panel_description = excluded.panel_description,
-      mode = excluded.mode,
-      transcript_role_id = excluded.transcript_role_id,
-      transcript_channel_id = excluded.transcript_channel_id,
-      max_open_tickets = excluded.max_open_tickets,
-      updated_at = excluded.updated_at
+      panel_channel_id =
+        excluded.panel_channel_id,
+
+      panel_message_id =
+        excluded.panel_message_id,
+
+      panel_title =
+        excluded.panel_title,
+
+      panel_description =
+        excluded.panel_description,
+
+      mode =
+        excluded.mode,
+
+      transcript_role_id =
+        excluded.transcript_role_id,
+
+      transcript_channel_id =
+        excluded.transcript_channel_id,
+
+      max_open_tickets =
+        excluded.max_open_tickets,
+
+      updated_at =
+        excluded.updated_at
   `),
 
   countOpen: db.prepare(`
@@ -133,7 +170,14 @@ const queries = {
 
   insertTicket: db.prepare(`
     INSERT INTO tickets
-      (channel_id, guild_id, user_id, option_id, status, created_at)
+      (
+        channel_id,
+        guild_id,
+        user_id,
+        option_id,
+        status,
+        created_at
+      )
     VALUES (?, ?, ?, ?, 'open', ?)
   `),
 
@@ -145,8 +189,9 @@ const queries = {
 
   closeTicket: db.prepare(`
     UPDATE tickets
-    SET status = 'closed',
-        closed_at = ?
+    SET
+      status = 'closed',
+      closed_at = ?
     WHERE channel_id = ?
       AND status = 'open'
   `),
@@ -168,205 +213,407 @@ const queries = {
     WHERE guild_id = ?
   `),
 
-  insertApplication: db.prepare(`
-    INSERT INTO applications
+  insertBackup: db.prepare(`
+    INSERT INTO backups
       (
         guild_id,
         name,
-        description,
-        destination_channel_id,
+        data,
         created_at
       )
-    VALUES (?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?)
   `),
 
-  getApplication: db.prepare(`
+  getBackup: db.prepare(`
     SELECT *
-    FROM applications
+    FROM backups
     WHERE id = ?
       AND guild_id = ?
   `),
 
-  getApplicationQuestions: db.prepare(`
-    SELECT *
-    FROM application_questions
-    WHERE application_id = ?
-    ORDER BY position
+  listBackups: db.prepare(`
+    SELECT
+      id,
+      guild_id,
+      name,
+      created_at
+    FROM backups
+    WHERE guild_id = ?
+    ORDER BY created_at DESC
   `),
 
-  insertApplicationQuestion: db.prepare(`
-    INSERT INTO application_questions
+  deleteBackup: db.prepare(`
+    DELETE FROM backups
+    WHERE id = ?
+      AND guild_id = ?
+  `),
+
+  countBackups: db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM backups
+    WHERE guild_id = ?
+  `),
+
+  insertAnalytics: db.prepare(`
+    INSERT INTO analytics_events
       (
-        application_id,
-        position,
-        question,
-        answer_type,
-        options
+        guild_id,
+        type,
+        user_id,
+        created_at
       )
-    VALUES (?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?)
+  `),
+
+  countAnalytics: db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM analytics_events
+    WHERE guild_id = ?
+      AND type = ?
+      AND created_at >= ?
+  `),
+
+  uniqueUsers: db.prepare(`
+    SELECT COUNT(DISTINCT user_id) AS count
+    FROM analytics_events
+    WHERE guild_id = ?
+      AND type = 'message'
+      AND user_id IS NOT NULL
+      AND created_at >= ?
+  `),
+
+  memberJoins: db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM analytics_events
+    WHERE guild_id = ?
+      AND type = 'member_join'
+      AND created_at >= ?
+  `),
+
+  memberLeaves: db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM analytics_events
+    WHERE guild_id = ?
+      AND type = 'member_leave'
+      AND created_at >= ?
+  `),
+
+  topUsers: db.prepare(`
+    SELECT
+      user_id,
+      COUNT(*) AS count
+    FROM analytics_events
+    WHERE guild_id = ?
+      AND type = 'message'
+      AND user_id IS NOT NULL
+      AND created_at >= ?
+    GROUP BY user_id
+    ORDER BY count DESC
+    LIMIT 5
+  `),
+
+  messagesByDay: db.prepare(`
+    SELECT
+      strftime(
+        '%Y-%m-%d',
+        created_at / 1000,
+        'unixepoch'
+      ) AS day,
+
+      COUNT(*) AS count
+
+    FROM analytics_events
+
+    WHERE guild_id = ?
+      AND type = 'message'
+      AND created_at >= ?
+
+    GROUP BY day
+    ORDER BY day ASC
+  `),
+
+  ticketTotals: db.prepare(`
+    SELECT
+      COUNT(*) AS total,
+
+      SUM(
+        CASE
+          WHEN status = 'open'
+          THEN 1
+          ELSE 0
+        END
+      ) AS open,
+
+      SUM(
+        CASE
+          WHEN status = 'closed'
+          THEN 1
+          ELSE 0
+        END
+      ) AS closed
+
+    FROM tickets
+
+    WHERE guild_id = ?
   `)
+
 };
 
-function saveConfig(config, options) {
-  const now = Date.now();
+function saveConfig(
+  config,
+  options
+) {
 
-  const tx = db.transaction(() => {
-    queries.upsertConfig.run(
-      config.guildId,
-      config.panelChannelId,
-      config.panelMessageId,
-      config.title,
-      config.description,
-      config.mode,
-      config.transcriptRoleId,
-      config.transcriptChannelId,
-      config.maxOpenTickets,
-      now,
-      now
-    );
+  const now =
+    Date.now();
 
-    queries.deleteOptions.run(config.guildId);
+  const tx =
+    db.transaction(() => {
 
-    for (const option of options) {
-      queries.insertOption.run(
+      queries.upsertConfig.run(
         config.guildId,
-        option.position,
-        option.label,
-        option.emoji || null,
-        option.style,
-        option.categoryId || null
+        config.panelChannelId,
+        config.panelMessageId,
+        config.title,
+        config.description,
+        config.mode,
+        config.transcriptRoleId,
+        config.transcriptChannelId,
+        config.maxOpenTickets,
+        now,
+        now
       );
-    }
-  });
+
+      queries.deleteOptions.run(
+        config.guildId
+      );
+
+      for (
+        const option of options
+      ) {
+
+        queries.insertOption.run(
+          config.guildId,
+          option.position,
+          option.label,
+          option.emoji || null,
+          option.style,
+          option.categoryId || null
+        );
+
+      }
+
+    });
 
   tx();
-}
 
-function createApplication({
-  guildId,
-  name,
-  description,
-  destinationChannelId,
-  questions
-}) {
-  const now = Date.now();
-
-  const tx = db.transaction(() => {
-    const result = queries.insertApplication.run(
-      guildId,
-      name,
-      description || "",
-      destinationChannelId,
-      now
-    );
-
-    const applicationId = result.lastInsertRowid;
-
-    for (let i = 0; i < questions.length; i++) {
-      const question = questions[i];
-
-      queries.insertApplicationQuestion.run(
-        applicationId,
-        i + 1,
-        question.question,
-        question.answerType,
-        question.answerType === "selection"
-          ? JSON.stringify(question.options || [])
-          : null
-      );
-    }
-
-    return applicationId;
-  });
-
-  return tx();
-}
-
-function getApplication(applicationId, guildId) {
-  const application = queries.getApplication.get(
-    applicationId,
-    guildId
-  );
-
-  if (!application) {
-    return null;
-  }
-
-  const questions = queries.getApplicationQuestions.all(
-    applicationId
-  );
-
-  return {
-    ...application,
-    questions: questions.map(question => ({
-      id: question.id,
-      position: question.position,
-      question: question.question,
-      answerType: question.answer_type,
-      options: question.options
-        ? JSON.parse(question.options)
-        : []
-    }))
-  };
 }
 
 module.exports = {
-  getConfig: guildId =>
-    queries.getConfig.get(guildId),
 
-  getOptions: guildId =>
-    queries.getOptions.all(guildId),
+  getConfig:
+    guildId =>
+      queries.getConfig.get(
+        guildId
+      ),
 
-  getOption: (id, guildId) =>
-    queries.getOption.get(id, guildId),
+  getOptions:
+    guildId =>
+      queries.getOptions.all(
+        guildId
+      ),
+
+  getOption:
+    (id, guildId) =>
+      queries.getOption.get(
+        id,
+        guildId
+      ),
 
   saveConfig,
 
-  countOpen: (guildId, userId) =>
-    queries.countOpen.get(guildId, userId).count,
+  countOpen:
+    (guildId, userId) =>
+      queries.countOpen.get(
+        guildId,
+        userId
+      ).count,
 
-  insertTicket: (
-    channelId,
-    guildId,
-    userId,
-    optionId
-  ) =>
-    queries.insertTicket.run(
+  insertTicket:
+    (
       channelId,
       guildId,
       userId,
-      optionId,
-      Date.now()
-    ),
+      optionId
+    ) =>
+      queries.insertTicket.run(
+        channelId,
+        guildId,
+        userId,
+        optionId,
+        Date.now()
+      ),
 
-  getTicket: channelId =>
-    queries.getTicket.get(channelId),
+  getTicket:
+    channelId =>
+      queries.getTicket.get(
+        channelId
+      ),
 
-  closeTicket: channelId =>
-    queries.closeTicket.run(
-      Date.now(),
-      channelId
-    ),
+  closeTicket:
+    channelId =>
+      queries.closeTicket.run(
+        Date.now(),
+        channelId
+      ),
 
-  getOpenByUser: (guildId, userId) =>
-    queries.getOpenByUser.all(
+  getOpenByUser:
+    (guildId, userId) =>
+      queries.getOpenByUser.all(
+        guildId,
+        userId
+      ),
+
+  updatePanelMessage:
+    (
       guildId,
-      userId
-    ),
-
-  updatePanelMessage: (
-    guildId,
-    messageId,
-    channelId
-  ) =>
-    queries.updatePanelMessage.run(
-      channelId,
       messageId,
-      Date.now(),
+      channelId
+    ) =>
+      queries.updatePanelMessage.run(
+        channelId,
+        messageId,
+        Date.now(),
+        guildId
+      ),
+
+  /* =========================
+     BACKUPS
+  ========================= */
+
+  createBackup:
+    (
+      guildId,
+      name,
+      data
+    ) =>
+      queries.insertBackup.run(
+        guildId,
+        name,
+        JSON.stringify(data),
+        Date.now()
+      ).lastInsertRowid,
+
+  getBackup:
+    (
+      id,
       guildId
-    ),
+    ) => {
 
-  createApplication,
+      const row =
+        queries.getBackup.get(
+          id,
+          guildId
+        );
 
-  getApplication
+      if (!row) {
+        return null;
+      }
+
+      return {
+        ...row,
+        data: JSON.parse(row.data)
+      };
+
+    },
+
+  listBackups:
+    guildId =>
+      queries.listBackups.all(
+        guildId
+      ),
+
+  deleteBackup:
+    (
+      id,
+      guildId
+    ) =>
+      queries.deleteBackup.run(
+        id,
+        guildId
+      ),
+
+  countBackups:
+    guildId =>
+      queries.countBackups.get(
+        guildId
+      ).count,
+
+  /* =========================
+     ANALYTICS
+  ========================= */
+
+  recordAnalytics:
+    (
+      guildId,
+      type,
+      userId = null
+    ) =>
+      queries.insertAnalytics.run(
+        guildId,
+        type,
+        userId,
+        Date.now()
+      ),
+
+  getAnalytics:
+    (
+      guildId,
+      since
+    ) => ({
+
+      messages:
+        queries.countAnalytics.get(
+          guildId,
+          "message",
+          since
+        ).count,
+
+      activeUsers:
+        queries.uniqueUsers.get(
+          guildId,
+          since
+        ).count,
+
+      joins:
+        queries.memberJoins.get(
+          guildId,
+          since
+        ).count,
+
+      leaves:
+        queries.memberLeaves.get(
+          guildId,
+          since
+        ).count,
+
+      topUsers:
+        queries.topUsers.all(
+          guildId,
+          since
+        ),
+
+      messagesByDay:
+        queries.messagesByDay.all(
+          guildId,
+          since
+        ),
+
+      tickets:
+        queries.ticketTotals.get(
+          guildId
+        )
+
+    })
+
 };
