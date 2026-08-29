@@ -2,61 +2,112 @@ const {
   EmbedBuilder
 } = require("discord.js");
 
-const { FOOTER_TEXT } = require("./constants");
+const {
+  FOOTER_TEXT
+} = require("./constants");
 
-async function handle(interaction) {
+async function handle(
+  interaction
+) {
+
   if (
     !interaction.isChatInputCommand() ||
     interaction.commandName !== "embed"
   ) {
+
     return false;
+
   }
 
   const message =
-    interaction.options.getString("message");
+    interaction.options.getString(
+      "message"
+    );
 
   const title =
-    interaction.options.getString("title");
+    interaction.options.getString(
+      "title"
+    );
 
   const plainText =
-    interaction.options.getBoolean("plain_text") || false;
+    interaction.options.getBoolean(
+      "plain_text"
+    ) || false;
+
+  /* =========================
+     PLAIN TEXT
+  ========================= */
 
   if (plainText) {
+
     await interaction.channel.send({
-      content: message
+
+      content:
+        message
+
     });
 
     await interaction.reply({
-      content: "✅ Message sent.",
+
+      content:
+        "✅ Message sent.",
+
       ephemeral: true
+
     });
 
     return true;
+
   }
 
-  const embed = new EmbedBuilder()
-    .setDescription(message)
-    .setFooter({
-      text: FOOTER_TEXT
-    })
-    .setTimestamp();
+  /* =========================
+     EMBED
+  ========================= */
+
+  const messageEmbed =
+    new EmbedBuilder()
+      .setDescription(
+        message
+      )
+      .setFooter({
+
+        text:
+          FOOTER_TEXT
+
+      })
+      .setTimestamp();
 
   if (title) {
-    embed.setTitle(title);
+
+    messageEmbed.setTitle(
+      title
+    );
+
   }
 
   await interaction.channel.send({
-    embeds: [embed]
+
+    embeds: [
+      messageEmbed
+    ]
+
   });
 
   await interaction.reply({
-    content: "✅ Embed sent.",
+
+    content:
+      "✅ Embed sent.",
+
     ephemeral: true
+
   });
 
   return true;
+
 }
 
 module.exports = {
+
   handle
+
 };
