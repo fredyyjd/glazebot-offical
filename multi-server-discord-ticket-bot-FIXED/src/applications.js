@@ -8,7 +8,8 @@ const {
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
-  ModalBuilder
+  ModalBuilder,
+  ChannelType
 } = require("discord.js");
 
 const db = require("./db");
@@ -82,7 +83,7 @@ function optionsModal() {
 }
 
 /* =========================================================
-   APPLICANT SENTENCE ANSWER MODAL
+   APPLICANT ANSWER MODAL
 ========================================================= */
 
 function answerModal(appId, index, question) {
@@ -227,6 +228,51 @@ async function handleSetup(interaction) {
     session.description = description;
     session.count = count;
 
+    /*
+     * IMPORTANT:
+     * A modal submission cannot open another modal directly
+     * in some Discord.js versions.
+     *
+     * We reply first, then the user presses Next.
+     */
+
+    return interaction.reply({
+      embeds: [
+        botEmbed({
+          title: "Application Setup",
+          description:
+            `Application: **${title}**\n\n` +
+            `You need to create **${count} question(s)**.\n\n` +
+            "Click **Start Questions** to create Question 1."
+        })
+      ],
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId("appsetup:startquestions")
+            .setLabel("Start Questions")
+            .setEmoji("📝")
+            .setStyle(ButtonStyle.Success),
+
+          new ButtonBuilder()
+            .setCustomId("appsetup:cancel")
+            .setLabel("Cancel")
+            .setEmoji("❌")
+            .setStyle(ButtonStyle.Danger)
+        )
+      ],
+      ephemeral: true
+    });
+  }
+
+  /* =======================================================
+     START QUESTIONS
+  ======================================================= */
+
+  if (
+    interaction.isButton() &&
+    interaction.customId === "appsetup:startquestions"
+  ) {
     return interaction.showModal(
       questionModal(1)
     );
@@ -249,6 +295,14 @@ async function handleSetup(interaction) {
     const question = interaction.fields
       .getTextInputValue("question")
       .trim();
+
+    if (!question) {
+      return interaction.reply({
+        content:
+          "❌ The question cannot be empty.",
+        ephemeral: true
+      });
+    }
 
     session.currentQuestion = {
       question,
@@ -285,10 +339,10 @@ async function handleSetup(interaction) {
           new ButtonBuilder()
             .setCustomId("appsetup:cancel")
             .setLabel("Cancel")
+            .setEmoji("❌")
             .setStyle(ButtonStyle.Danger)
         )
       ],
-
       ephemeral: true
     });
   }
@@ -533,6 +587,7 @@ async function handleSetup(interaction) {
 
         components: []
       });
+
     } catch (error) {
       console.error(
         "❌ Application creation error:",
@@ -580,6 +635,7 @@ async function nextStep(
               "appsetup:next"
             )
             .setLabel("Next")
+            .setEmoji("➡️")
             .setStyle(
               ButtonStyle.Success
             ),
@@ -589,6 +645,7 @@ async function nextStep(
               "appsetup:cancel"
             )
             .setLabel("Cancel")
+            .setEmoji("❌")
             .setStyle(
               ButtonStyle.Danger
             )
@@ -631,7 +688,9 @@ async function showDestination(
           .setPlaceholder(
             "Select application channel"
           )
-          .setChannelTypes(0)
+          .setChannelTypes(
+            ChannelType.GuildText
+          )
       ),
 
       new ActionRowBuilder().addComponents(
@@ -640,6 +699,7 @@ async function showDestination(
             "appsetup:cancel"
           )
           .setLabel("Cancel")
+          .setEmoji("❌")
           .setStyle(
             ButtonStyle.Danger
           )
@@ -656,6 +716,14 @@ async function startApplication(
   interaction,
   appId
 ) {
+  if (!interaction.inGuild()) {
+    return interaction.reply({
+      content:
+        "❌ Applications can only be started from a server.",
+      ephemeral: true
+    });
+  }
+
   const app =
     db.getApplication(
       appId,
@@ -666,6 +734,20 @@ async function startApplication(
     return interaction.reply({
       content:
         "❌ This application no longer exists.",
+      ephemeral: true
+    });
+  }
+
+  const existingKey =
+    dmKey(
+      interaction.user.id,
+      appId
+    );
+
+  if (dmSessions.has(existingKey)) {
+    return interaction.reply({
+      content:
+        "❌ You already have an application in progress. Check your DMs.",
       ephemeral: true
     });
   }
@@ -685,12 +767,14 @@ async function startApplication(
     };
 
     dmSessions.set(
-      dmKey(
-        interaction.user.id,
-        appId
-      ),
+      existingKey,
       session
     );
+
+    /*
+     * IMPORTANT:
+     * Send the first question in the DM.
+     */
 
     await sendQuestion(
       dm,
@@ -703,11 +787,14 @@ async function startApplication(
         "📬 Check your DMs to complete the application!",
       ephemeral: true
     });
+
   } catch (error) {
     console.error(
       "❌ Application DM error:",
       error
     );
+
+    dmSessions.delete(existingKey);
 
     return interaction.reply({
       content:
@@ -909,6 +996,12 @@ async function handleSelection(
 
   session.index++;
 
+  /*
+   * IMPORTANT FIX:
+   * Update the old question first.
+   * Then send the next question.
+   */
+
   await interaction.update({
     embeds: [
       botEmbed({
@@ -918,7 +1011,6 @@ async function handleSelection(
           "Moving to the next question..."
       })
     ],
-
     components: []
   });
 
@@ -1096,6 +1188,13 @@ async function handleAnswerSubmit(
 
   session.index++;
 
+  /*
+   * IMPORTANT FIX:
+   *
+   * A modal submission has to be acknowledged.
+   * After that we send the next DM message.
+   */
+
   await interaction.reply({
     embeds: [
       botEmbed({
@@ -1164,6 +1263,13 @@ async function finishApplication(
     );
 
   if (!guild) {
+    dmSessions.delete(
+      dmKey(
+        session.userId,
+        session.appId
+      )
+    );
+
     return dm.send({
       embeds: [
         botEmbed({
@@ -1182,13 +1288,23 @@ async function finishApplication(
       app.destination_channel_id
     );
 
+  const user =
+    await dm.client.users
+      .fetch(session.userId)
+      .catch(() => null);
+
+  const username =
+    user?.tag ||
+    user?.username ||
+    session.userId;
+
   const embed =
     new EmbedBuilder()
       .setTitle(
         `📝 ${app.name}`
       )
       .setDescription(
-        `Application from ${dm.recipient.tag || dm.recipient.username}`
+        `Application from ${username}`
       )
       .addFields(
         session.answers.map(
@@ -1359,7 +1475,9 @@ async function handleDecision(
 async function handle(
   interaction
 ) {
-  /* /app setup */
+  /* =======================================================
+     /APP SETUP
+  ======================================================= */
 
   if (
     interaction.isChatInputCommand() &&
@@ -1375,7 +1493,9 @@ async function handle(
     }
   }
 
-  /* Apply button */
+  /* =======================================================
+     APPLY BUTTON
+  ======================================================= */
 
   if (
     interaction.isButton() &&
@@ -1393,7 +1513,9 @@ async function handle(
     );
   }
 
-  /* Cancel */
+  /* =======================================================
+     CANCEL
+  ======================================================= */
 
   if (
     interaction.isButton() &&
@@ -1406,7 +1528,9 @@ async function handle(
     );
   }
 
-  /* Sentence answer button */
+  /* =======================================================
+     SENTENCE ANSWER BUTTON
+  ======================================================= */
 
   if (
     interaction.isButton() &&
@@ -1419,7 +1543,9 @@ async function handle(
     );
   }
 
-  /* Sentence answer modal */
+  /* =======================================================
+     SENTENCE ANSWER MODAL
+  ======================================================= */
 
   if (
     interaction.isModalSubmit() &&
@@ -1432,7 +1558,9 @@ async function handle(
     );
   }
 
-  /* Selection */
+  /* =======================================================
+     SELECTION ANSWER
+  ======================================================= */
 
   if (
     interaction.isStringSelectMenu() &&
@@ -1445,7 +1573,9 @@ async function handle(
     );
   }
 
-  /* Setup */
+  /* =======================================================
+     APPLICATION SETUP
+  ======================================================= */
 
   if (
     interaction.customId?.startsWith(
@@ -1457,7 +1587,9 @@ async function handle(
     );
   }
 
-  /* Accept / deny */
+  /* =======================================================
+     ACCEPT / DENY
+  ======================================================= */
 
   if (
     interaction.isButton() &&
