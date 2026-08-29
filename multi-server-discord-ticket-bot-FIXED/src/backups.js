@@ -9,38 +9,24 @@ const db = require("./db");
    PERMISSION SNAPSHOT
 ========================= */
 
-function cleanPermissionOverwrites(
-  channel
-) {
-
+function cleanPermissionOverwrites(channel) {
   return channel.permissionOverwrites.cache.map(
     overwrite => ({
-
       id: overwrite.id,
-
       type: overwrite.type,
-
-      allow:
-        overwrite.allow.bitfield.toString(),
-
-      deny:
-        overwrite.deny.bitfield.toString()
-
+      allow: overwrite.allow.bitfield.toString(),
+      deny: overwrite.deny.bitfield.toString()
     })
   );
-
 }
 
 /* =========================
    CREATE BACKUP
 ========================= */
 
-async function collectBackup(
-  guild
-) {
+async function collectBackup(guild) {
 
   await guild.roles.fetch();
-
   await guild.channels.fetch();
 
   await guild.emojis
@@ -58,23 +44,15 @@ async function collectBackup(
           a.position - b.position
       )
       .map(role => ({
-
         id: role.id,
-
         name: role.name,
-
         color: role.color,
-
         hoist: role.hoist,
-
         position: role.position,
-
         permissions:
           role.permissions.bitfield.toString(),
-
         mentionable:
           role.mentionable
-
       }));
 
   const channels =
@@ -89,16 +67,11 @@ async function collectBackup(
           b.rawPosition
       )
       .map(channel => ({
-
         id: channel.id,
-
         name: channel.name,
-
         type: channel.type,
-
         parentId:
           channel.parentId,
-
         position:
           channel.rawPosition,
 
@@ -131,32 +104,24 @@ async function collectBackup(
           cleanPermissionOverwrites(
             channel
           )
-
       }));
 
   const emojis =
     [...guild.emojis.cache.values()]
       .map(emoji => ({
-
         id: emoji.id,
-
         name: emoji.name,
-
         url: emoji.url,
-
         animated: emoji.animated
-
       }));
 
   return {
-
     version: 1,
 
     createdAt:
       Date.now(),
 
     guild: {
-
       name:
         guild.name,
 
@@ -168,17 +133,12 @@ async function collectBackup(
 
       explicitContentFilter:
         guild.explicitContentFilter
-
     },
 
     roles,
-
     channels,
-
     emojis
-
   };
-
 }
 
 /* =========================
@@ -192,7 +152,6 @@ function channelOptionsFromSnapshot(
 ) {
 
   const options = {
-
     name:
       snapshot.name,
 
@@ -200,14 +159,11 @@ function channelOptionsFromSnapshot(
       snapshot.type,
 
     permissionOverwrites
-
   };
 
   if (parentId) {
-
     options.parent =
       parentId;
-
   }
 
   if (
@@ -225,10 +181,8 @@ function channelOptionsFromSnapshot(
   ) {
 
     if (snapshot.topic) {
-
       options.topic =
         snapshot.topic;
-
     }
 
     options.nsfw =
@@ -239,12 +193,9 @@ function channelOptionsFromSnapshot(
         snapshot.rateLimitPerUser
       )
     ) {
-
       options.rateLimitPerUser =
         snapshot.rateLimitPerUser;
-
     }
-
   }
 
   if (
@@ -256,23 +207,17 @@ function channelOptionsFromSnapshot(
   ) {
 
     if (snapshot.bitrate) {
-
       options.bitrate =
         snapshot.bitrate;
-
     }
 
     if (snapshot.userLimit) {
-
       options.userLimit =
         snapshot.userLimit;
-
     }
-
   }
 
   return options;
-
 }
 
 /* =========================
@@ -293,8 +238,10 @@ async function restoreBackup(
   );
 
   await guild.roles.fetch();
-
   await guild.channels.fetch();
+
+  const savedChannels =
+    backup.data.channels || [];
 
   /* =========================
      ROLES
@@ -320,7 +267,6 @@ async function restoreBackup(
             r.name ===
             savedRole.name
         );
-
     }
 
     if (!role) {
@@ -329,7 +275,6 @@ async function restoreBackup(
 
         role =
           await guild.roles.create({
-
             name:
               savedRole.name,
 
@@ -349,7 +294,6 @@ async function restoreBackup(
 
             reason:
               `Glaze backup restore #${backup.id}`
-
           });
 
       } catch (error) {
@@ -360,9 +304,7 @@ async function restoreBackup(
         );
 
         continue;
-
       }
-
     }
 
     roleMap.set(
@@ -380,7 +322,6 @@ async function restoreBackup(
 
     await role
       .edit({
-
         color:
           savedRole.color,
 
@@ -389,10 +330,8 @@ async function restoreBackup(
 
         mentionable:
           savedRole.mentionable
-
       })
       .catch(() => {});
-
   }
 
   /* =========================
@@ -429,49 +368,186 @@ async function restoreBackup(
             savedRole.position
         })
         .catch(() => {});
-
     }
-
   }
 
   /* =========================
-     CHANNELS
+     CHANNEL RESTORE MATCHING
   ========================= */
 
   const channelMap =
     new Map();
 
-  /* Create categories first */
+  const matchedCurrentChannels =
+    new Set();
+
+  /*
+   * First match channels by their
+   * original Discord ID.
+   */
+
+  for (
+    const savedChannel of
+    savedChannels
+  ) {
+
+    const current =
+      guild.channels.cache.get(
+        savedChannel.id
+      );
+
+    if (current) {
+
+      channelMap.set(
+        savedChannel.id,
+        current.id
+      );
+
+      matchedCurrentChannels.add(
+        current.id
+      );
+    }
+  }
+
+  /*
+   * Second match channels by
+   * name + type.
+   *
+   * This is useful because when a
+   * channel was deleted and Discord
+   * gives the restored channel a new ID,
+   * we don't want to duplicate it if
+   * an equivalent channel already exists.
+   */
+
+  for (
+    const savedChannel of
+    savedChannels
+  ) {
+
+    if (
+      channelMap.has(
+        savedChannel.id
+      )
+    ) {
+      continue;
+    }
+
+    const current =
+      guild.channels.cache.find(
+        channel =>
+          !matchedCurrentChannels.has(
+            channel.id
+          ) &&
+          channel.name ===
+            savedChannel.name &&
+          channel.type ===
+            savedChannel.type
+      );
+
+    if (current) {
+
+      channelMap.set(
+        savedChannel.id,
+        current.id
+      );
+
+      matchedCurrentChannels.add(
+        current.id
+      );
+    }
+  }
+
+  /* =========================
+     DELETE EXTRA CHANNELS
+  ========================= */
+
+  /*
+   * IMPORTANT:
+   *
+   * Any channel that was NOT part
+   * of the backup is deleted.
+   *
+   * This makes restore behave like
+   * a true server restore.
+   */
+
+  const channelsToDelete =
+    [...guild.channels.cache.values()]
+      .filter(channel => {
+
+        // Never attempt to delete threads here.
+        if (channel.isThread()) {
+          return false;
+        }
+
+        // If it was matched to a backup
+        // channel, keep it.
+        if (
+          matchedCurrentChannels.has(
+            channel.id
+          )
+        ) {
+          return false;
+        }
+
+        return true;
+      });
+
+  for (
+    const channel of
+    channelsToDelete
+  ) {
+
+    try {
+
+      await channel.delete(
+        `Glaze backup restore #${backup.id} - channel not present in backup`
+      );
+
+      console.log(
+        `🗑️ Deleted channel ${channel.name} during backup restore.`
+      );
+
+    } catch (error) {
+
+      console.error(
+        `❌ Failed to delete extra channel ${channel.name}:`,
+        error
+      );
+    }
+  }
+
+  /*
+   * Refresh channel cache after
+   * deleting extras.
+   */
+
+  await guild.channels.fetch();
+
+  /* =========================
+     CREATE CATEGORIES
+  ========================= */
 
   for (
     const savedCategory of
-    (backup.data.channels || [])
-      .filter(
-        channel =>
-          channel.type ===
-          ChannelType.GuildCategory
-      )
+    savedChannels.filter(
+      channel =>
+        channel.type ===
+        ChannelType.GuildCategory
+    )
   ) {
 
     let category =
-      guild.channels.cache.find(
-        channel =>
-          channel.id ===
-          savedCategory.id
-      );
-
-    if (!category) {
-
-      category =
-        guild.channels.cache.find(
-          channel =>
-            channel.name ===
-              savedCategory.name &&
-            channel.type ===
-              ChannelType.GuildCategory
-        );
-
-    }
+      channelMap.has(
+        savedCategory.id
+      )
+        ? guild.channels.cache.get(
+            channelMap.get(
+              savedCategory.id
+            )
+          )
+        : null;
 
     if (!category) {
 
@@ -481,7 +557,6 @@ async function restoreBackup(
             .permissionOverwrites ||
           []
         ).map(o => ({
-
           id:
             roleMap.get(o.id) ||
             o.id,
@@ -494,14 +569,12 @@ async function restoreBackup(
 
           deny:
             BigInt(o.deny)
-
         }));
 
       try {
 
         category =
           await guild.channels.create({
-
             name:
               savedCategory.name,
 
@@ -509,8 +582,10 @@ async function restoreBackup(
               ChannelType.GuildCategory,
 
             permissionOverwrites:
-              overwrites
+              overwrites,
 
+            reason:
+              `Glaze backup restore #${backup.id}`
           });
 
       } catch (error) {
@@ -521,23 +596,26 @@ async function restoreBackup(
         );
 
         continue;
-
       }
 
+      channelMap.set(
+        savedCategory.id,
+        category.id
+      );
+
+      matchedCurrentChannels.add(
+        category.id
+      );
     }
-
-    channelMap.set(
-      savedCategory.id,
-      category.id
-    );
-
   }
 
-  /* Create normal channels */
+  /* =========================
+     CREATE NORMAL CHANNELS
+  ========================= */
 
   for (
     const savedChannel of
-    backup.data.channels || []
+    savedChannels
   ) {
 
     if (
@@ -548,24 +626,15 @@ async function restoreBackup(
     }
 
     let channel =
-      guild.channels.cache.find(
-        c =>
-          c.id ===
-          savedChannel.id
-      );
-
-    if (!channel) {
-
-      channel =
-        guild.channels.cache.find(
-          c =>
-            c.name ===
-              savedChannel.name &&
-            c.type ===
-              savedChannel.type
-        );
-
-    }
+      channelMap.has(
+        savedChannel.id
+      )
+        ? guild.channels.cache.get(
+            channelMap.get(
+              savedChannel.id
+            )
+          )
+        : null;
 
     if (!channel) {
 
@@ -582,7 +651,6 @@ async function restoreBackup(
             .permissionOverwrites ||
           []
         ).map(o => ({
-
           id:
             roleMap.get(o.id) ||
             o.id,
@@ -595,18 +663,22 @@ async function restoreBackup(
 
           deny:
             BigInt(o.deny)
-
         }));
 
       try {
 
         channel =
           await guild.channels.create(
-            channelOptionsFromSnapshot(
-              savedChannel,
-              parent,
-              overwrites
-            )
+            {
+              ...channelOptionsFromSnapshot(
+                savedChannel,
+                parent,
+                overwrites
+              ),
+
+              reason:
+                `Glaze backup restore #${backup.id}`
+            }
           );
 
       } catch (error) {
@@ -617,25 +689,26 @@ async function restoreBackup(
         );
 
         continue;
-
       }
 
+      channelMap.set(
+        savedChannel.id,
+        channel.id
+      );
+
+      matchedCurrentChannels.add(
+        channel.id
+      );
     }
-
-    channelMap.set(
-      savedChannel.id,
-      channel.id
-    );
-
   }
 
   /* =========================
-     RE-PARENT CHANNELS
+     RE-PARENT + PERMISSIONS
   ========================= */
 
   for (
     const savedChannel of
-    backup.data.channels || []
+    savedChannels
   ) {
 
     const mappedId =
@@ -652,6 +725,10 @@ async function restoreBackup(
         mappedId
       );
 
+    if (!channel) {
+      continue;
+    }
+
     const parent =
       savedChannel.parentId
         ? channelMap.get(
@@ -660,7 +737,8 @@ async function restoreBackup(
         : null;
 
     if (
-      channel &&
+      channel.type !==
+        ChannelType.GuildCategory &&
       parent &&
       channel.parentId !== parent
     ) {
@@ -674,11 +752,9 @@ async function restoreBackup(
           }
         )
         .catch(() => {});
-
     }
 
     if (
-      channel &&
       savedChannel.permissionOverwrites
     ) {
 
@@ -686,7 +762,6 @@ async function restoreBackup(
         savedChannel
           .permissionOverwrites
           .map(o => ({
-
             id:
               roleMap.get(o.id) ||
               o.id,
@@ -699,28 +774,45 @@ async function restoreBackup(
 
             deny:
               BigInt(o.deny)
-
           }));
 
       await channel
         .permissionOverwrites
-        .set(overwrites)
+        .set(
+          overwrites
+        )
         .catch(() => {});
-
     }
 
+    /*
+     * Restore channel position.
+     */
+
+    if (
+      Number.isInteger(
+        savedChannel.position
+      )
+    ) {
+
+      await channel
+        .setPosition({
+          position:
+            savedChannel.position
+        })
+        .catch(() => {});
+    }
   }
 
   return {
-
     roles:
       roleMap.size - 1,
 
     channels:
-      channelMap.size
+      channelMap.size,
 
+    deletedChannels:
+      channelsToDelete.length
   };
-
 }
 
 /* =========================
@@ -737,10 +829,13 @@ async function handle(
   const guild =
     interaction.guild;
 
-  /* CREATE */
+  /* =========================
+     CREATE
+  ========================= */
 
   if (
-    subcommand === "create"
+    subcommand ===
+    "create"
   ) {
 
     await interaction.deferReply({
@@ -761,7 +856,10 @@ async function handle(
 
       const name =
         `${guild.name} Backup ${count}`
-          .slice(0, 100);
+          .slice(
+            0,
+            100
+          );
 
       const id =
         db.createBackup(
@@ -788,9 +886,7 @@ async function handle(
             )
 
             .setTimestamp()
-
         ]
-
       });
 
     } catch (error) {
@@ -801,20 +897,19 @@ async function handle(
       );
 
       return interaction.editReply({
-
         content:
           `❌ Backup failed: ${error.message}`
-
       });
-
     }
-
   }
 
-  /* LIST */
+  /* =========================
+     LIST
+  ========================= */
 
   if (
-    subcommand === "list"
+    subcommand ===
+    "list"
   ) {
 
     const list =
@@ -830,22 +925,26 @@ async function handle(
           "💾 You don't have any backups yet. Use `/backup create`.",
 
         ephemeral: true
-
       });
-
     }
 
     const text =
       list
-        .slice(0, 15)
+        .slice(
+          0,
+          15
+        )
         .map(
           backup =>
             `**#${backup.id}** — ${backup.name}\n` +
             `<t:${Math.floor(
-              backup.created_at / 1000
+              backup.created_at /
+              1000
             )}:R>`
         )
-        .join("\n\n");
+        .join(
+          "\n\n"
+        );
 
     return interaction.reply({
 
@@ -865,19 +964,19 @@ async function handle(
             text:
               `${list.length} backup(s)`
           })
-
       ],
 
       ephemeral: true
-
     });
-
   }
 
-  /* DELETE */
+  /* =========================
+     DELETE BACKUP
+  ========================= */
 
   if (
-    subcommand === "delete"
+    subcommand ===
+    "delete"
   ) {
 
     const id =
@@ -900,9 +999,7 @@ async function handle(
           "❌ That backup doesn't exist in this server.",
 
         ephemeral: true
-
       });
-
     }
 
     return interaction.reply({
@@ -911,15 +1008,16 @@ async function handle(
         `🗑️ Backup **#${id}** deleted.`,
 
       ephemeral: true
-
     });
-
   }
 
-  /* RESTORE */
+  /* =========================
+     RESTORE
+  ========================= */
 
   if (
-    subcommand === "restore"
+    subcommand ===
+    "restore"
   ) {
 
     const id =
@@ -942,9 +1040,7 @@ async function handle(
           "❌ That backup doesn't exist in this server.",
 
         ephemeral: true
-
       });
-
     }
 
     await interaction.deferReply({
@@ -972,14 +1068,13 @@ async function handle(
             .setDescription(
               `Backup **#${id}** was restored.\n\n` +
               `👥 Roles checked: ${result.roles}\n` +
-              `📁 Channels checked: ${result.channels}\n\n` +
-              `Glaze does not delete extra channels or roles during restore.`
+              `📁 Channels restored: ${result.channels}\n` +
+              `🗑️ Extra channels deleted: ${result.deletedChannels}\n\n` +
+              `The server's channels now match the backup as closely as Discord permissions allow.`
             )
 
             .setTimestamp()
-
         ]
-
       });
 
     } catch (error) {
@@ -993,21 +1088,17 @@ async function handle(
 
         content:
           `❌ Restore failed: ${error.message}`
-
       });
-
     }
-
   }
-
 }
 
+/* =========================
+   EXPORTS
+========================= */
+
 module.exports = {
-
   handle,
-
   collectBackup,
-
   restoreBackup
-
 };
