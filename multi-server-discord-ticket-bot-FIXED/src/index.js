@@ -154,7 +154,7 @@ function updateBotStatus() {
   }
 
   client.user.setPresence({
-    status: "online",
+    status: "dnd",
 
     activities: [
       {
