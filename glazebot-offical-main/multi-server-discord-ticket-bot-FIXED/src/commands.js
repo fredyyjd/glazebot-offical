@@ -110,9 +110,6 @@ const commands = [
   new SlashCommandBuilder()
     .setName("make")
     .setDescription("Make server items")
-    .setDefaultMemberPermissions(
-      PermissionFlagsBits.Administrator
-    )
     .addSubcommand(sub =>
       sub
         .setName("role")
