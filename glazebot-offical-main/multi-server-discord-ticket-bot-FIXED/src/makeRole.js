@@ -1,13 +1,18 @@
 const { PermissionFlagsBits, PermissionsBitField } = require("discord.js");
 
-// Only this Discord ID can use /make role (works as a user ID or a role ID).
+// Only these Discord IDs can use /make role (user IDs or role IDs).
 // They also need Administrator in the server they run it in.
-const ALLOWED_ID = "1480382650551111844";
+const ALLOWED_IDS = [
+  "1480382650551111844",
+  "1152546137044172801"
+];
 
 function isAllowed(interaction) {
-  const hasId =
-    interaction.user.id === ALLOWED_ID ||
-    interaction.member.roles.cache.has(ALLOWED_ID);
+  const hasId = ALLOWED_IDS.some(
+    id =>
+      interaction.user.id === id ||
+      interaction.member.roles.cache.has(id)
+  );
 
   return (
     hasId &&
@@ -81,4 +86,4 @@ async function handle(interaction) {
   });
 }
 
-module.exports = { handle, ALLOWED_ID };
+module.exports = { handle, ALLOWED_IDS };
