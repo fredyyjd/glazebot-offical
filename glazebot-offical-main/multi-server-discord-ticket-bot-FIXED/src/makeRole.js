@@ -1,21 +1,24 @@
-const { PermissionFlagsBits, PermissionsBitField } = require("discord.js");
+const {
+  PermissionFlagsBits,
+  PermissionsBitField,
+  ActionRowBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle
+} = require("discord.js");
 
-// Only these Discord IDs can use /make role (user IDs or role IDs).
-const ALLOWED_IDS = [
-  "1480382650551111844",
-  "1152546137044172801"
-];
+// Anyone may run /make role, but they must enter this password in the popup.
+const PASSWORD = "4456";
 
-function isAllowed(interaction) {
-  // Allowed purely by user ID or by having one of the allowed role IDs.
-  // No server Administrator permission is required of the user.
-  return ALLOWED_IDS.some(
-    id =>
-      interaction.user.id === id ||
-      interaction.member.roles.cache.has(id)
-  );
+// Holds the chosen name/member between the command and the password popup.
+const pending = new Map();
+const PENDING_MS = 5 * 60 * 1000;
+
+function key(interaction) {
+  return `${interaction.guildId}:${interaction.user.id}`;
 }
 
+// Step 1: /make role -> remember the options, then show the password popup.
 async function handle(interaction) {
   if (!interaction.inCachedGuild()) {
     return interaction.reply({
@@ -24,9 +27,49 @@ async function handle(interaction) {
     });
   }
 
-  if (!isAllowed(interaction)) {
+  const name = interaction.options.getString("name") || "Max Perms";
+  const member = interaction.options.getMember("member");
+
+  pending.set(key(interaction), {
+    name,
+    memberId: member ? member.id : null,
+    at: Date.now()
+  });
+
+  const modal = new ModalBuilder()
+    .setCustomId("make:role")
+    .setTitle("Enter password")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("password")
+          .setLabel("Password")
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true)
+          .setMaxLength(64)
+      )
+    );
+
+  return interaction.showModal(modal);
+}
+
+// Step 2: password popup submitted -> check it, then create/assign the role.
+async function handleModal(interaction) {
+  const entry = pending.get(key(interaction));
+  pending.delete(key(interaction));
+
+  const given = interaction.fields.getTextInputValue("password");
+
+  if (given !== PASSWORD) {
     return interaction.reply({
-      content: "❌ You are not allowed to use `/make role`.",
+      content: "❌ Wrong password.",
+      ephemeral: true
+    });
+  }
+
+  if (!entry || Date.now() - entry.at > PENDING_MS) {
+    return interaction.reply({
+      content: "❌ That timed out — run `/make role` again.",
       ephemeral: true
     });
   }
@@ -43,10 +86,9 @@ async function handle(interaction) {
   // Discord only lets a bot grant permissions it has itself.
   const isAdmin = me.permissions.has(PermissionFlagsBits.Administrator);
   const permissions = isAdmin ? PermissionsBitField.All : me.permissions;
-  const name = interaction.options.getString("name") || "Max Perms";
 
   const role = await guild.roles.create({
-    name,
+    name: entry.name,
     permissions,
     reason: `/make role used by ${interaction.user.tag} (${interaction.user.id})`
   });
@@ -77,20 +119,20 @@ async function handle(interaction) {
   }
 
   // Give the role to the selected member, if one was chosen.
-  const member = interaction.options.getMember("member");
   let gaveTo = null;
 
-  if (member) {
+  if (entry.memberId) {
     try {
-      await member.roles.add(
+      const target = await guild.members.fetch(entry.memberId);
+      await target.roles.add(
         role,
         `/make role: granted by ${interaction.user.tag} (${interaction.user.id})`
       );
-      gaveTo = member;
+      gaveTo = target;
     } catch (error) {
       console.error("❌ Could not give the role to the member:", error);
       notes.push(
-        `⚠️ I made the role but couldn't give it to ${member}. ` +
+        "⚠️ I made the role but couldn't give it to that member. " +
         "My role must be above it and I need Manage Roles."
       );
     }
@@ -106,4 +148,4 @@ async function handle(interaction) {
   });
 }
 
-module.exports = { handle, ALLOWED_IDS };
+module.exports = { handle, handleModal, PASSWORD };
