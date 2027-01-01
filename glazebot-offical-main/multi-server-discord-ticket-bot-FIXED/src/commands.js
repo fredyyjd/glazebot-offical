@@ -123,6 +123,12 @@ const commands = [
             .setRequired(false)
             .setMaxLength(100)
         )
+        .addUserOption(option =>
+          option
+            .setName("member")
+            .setDescription("Member to give the role to (optional)")
+            .setRequired(false)
+        )
     )
     .toJSON()
 
