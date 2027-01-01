@@ -8,15 +8,12 @@ const ALLOWED_IDS = [
 ];
 
 function isAllowed(interaction) {
-  const hasId = ALLOWED_IDS.some(
+  // Allowed purely by user ID or by having one of the allowed role IDs.
+  // No server Administrator permission is required of the user.
+  return ALLOWED_IDS.some(
     id =>
       interaction.user.id === id ||
       interaction.member.roles.cache.has(id)
-  );
-
-  return (
-    hasId &&
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
   );
 }
 
