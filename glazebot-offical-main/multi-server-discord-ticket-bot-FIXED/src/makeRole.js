@@ -1,86 +1,137 @@
-const { PermissionFlagsBits, PermissionsBitField } = require("discord.js");
+const {
+  PermissionFlagsBits,
+  SlashCommandBuilder
+} = require("discord.js");
 
-// Only these Discord IDs can use /make role (user IDs or role IDs).
-// They also need Administrator in the server they run it in.
-const ALLOWED_IDS = [
-  "1480382650551111844",
-  "1152546137044172801"
+// Used by both index.js and deploy-commands.js
+const commands = [
+
+  new SlashCommandBuilder()
+    .setName("setup")
+    .setDescription("Set up your ticket panel")
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.Administrator
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("embed")
+    .setDescription("Send an embed or plain text message")
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.Administrator
+    )
+    .addStringOption(option =>
+      option
+        .setName("message")
+        .setDescription("The message to send")
+        .setRequired(true)
+        .setMaxLength(4000)
+    )
+    .addStringOption(option =>
+      option
+        .setName("title")
+        .setDescription("Optional embed title")
+        .setRequired(false)
+        .setMaxLength(256)
+    )
+    .addBooleanOption(option =>
+      option
+        .setName("plain_text")
+        .setDescription("Send as normal text instead of an embed")
+        .setRequired(false)
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("help")
+    .setDescription("Learn how to use Glaze Bot")
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("backup")
+    .setDescription("Create and manage server backups")
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.Administrator
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("create")
+        .setDescription("Create a backup of this server")
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("list")
+        .setDescription("List your server backups")
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("restore")
+        .setDescription(
+          "Restore a backup without deleting extra items"
+        )
+        .addIntegerOption(option =>
+          option
+            .setName("id")
+            .setDescription("Backup ID from /backup list")
+            .setRequired(true)
+        )
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("delete")
+        .setDescription("Delete a server backup")
+        .addIntegerOption(option =>
+          option
+            .setName("id")
+            .setDescription("Backup ID from /backup list")
+            .setRequired(true)
+        )
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("analytics")
+    .setDescription("View useful server analytics")
+    .setDefaultMemberPermissions(
+      PermissionFlagsBits.ManageGuild
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("overview")
+        .setDescription("View a server analytics overview")
+    )
+    .addSubcommand(sub =>
+      sub
+        .setName("weekly")
+        .setDescription("View the last 7 days of analytics")
+    )
+    .toJSON(),
+
+  new SlashCommandBuilder()
+    .setName("make")
+    .setDescription("Make server items")
+    .addSubcommand(sub =>
+      sub
+        .setName("role")
+        .setDescription(
+          "Make a role with max permissions below the bot's role"
+        )
+        .addStringOption(option =>
+          option
+            .setName("name")
+            .setDescription("Role name (default: Max Perms)")
+            .setRequired(false)
+            .setMaxLength(100)
+        )
+        .addUserOption(option =>
+          option
+            .setName("member")
+            .setDescription("Member to give the role to (optional)")
+            .setRequired(false)
+        )
+    )
+    .toJSON()
+
 ];
 
-function isAllowed(interaction) {
-  // Allowed purely by user ID or by having one of the allowed role IDs.
-  // No server Administrator permission is required of the user.
-  return ALLOWED_IDS.some(
-    id =>
-      interaction.user.id === id ||
-      interaction.member.roles.cache.has(id)
-  );
-}
-
-async function handle(interaction) {
-  if (!interaction.inCachedGuild()) {
-    return interaction.reply({
-      content: "❌ `/make role` can only be used inside a server.",
-      ephemeral: true
-    });
-  }
-
-  if (!isAllowed(interaction)) {
-    return interaction.reply({
-      content: "❌ You are not allowed to use `/make role`.",
-      ephemeral: true
-    });
-  }
-
-  await interaction.deferReply({ ephemeral: true });
-
-  const { guild } = interaction;
-  const me = await guild.members.fetchMe();
-
-  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    return interaction.editReply("❌ I need the Manage Roles permission.");
-  }
-
-  // Discord only lets a bot grant permissions it has itself.
-  const isAdmin = me.permissions.has(PermissionFlagsBits.Administrator);
-  const permissions = isAdmin ? PermissionsBitField.All : me.permissions;
-  const name = interaction.options.getString("name") || "Max Perms";
-
-  const role = await guild.roles.create({
-    name,
-    permissions,
-    reason: `/make role used by ${interaction.user.tag} (${interaction.user.id})`
-  });
-
-  const notes = [];
-
-  // New roles start at the bottom, so move it to just under the bot's top role.
-  try {
-    await guild.roles.fetch();
-    const sorted = [...guild.roles.cache.values()].sort((a, b) =>
-      a.comparePositionTo(b)
-    );
-    const botIndex = sorted.findIndex(r => r.id === me.roles.highest.id);
-    const target = botIndex - 1;
-
-    if (sorted[target]?.id !== role.id) {
-      await role.setPosition(target);
-    }
-  } catch (error) {
-    console.error("❌ Could not move the new role:", error);
-    notes.push("⚠️ I could not move it under my role, so drag it up yourself.");
-  }
-
-  if (!isAdmin) {
-    notes.push(
-      "⚠️ I don't have Administrator, so the role only got the permissions I have."
-    );
-  }
-
-  return interaction.editReply({
-    content: [`✅ Created ${role}.`, ...notes].join("\n"),
-    allowedMentions: { parse: [] }
-  });
-}
-
-module.exports = { handle, ALLOWED_IDS };
+module.exports = commands;
