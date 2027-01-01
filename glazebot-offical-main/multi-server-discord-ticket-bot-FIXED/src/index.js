@@ -616,6 +616,21 @@ client.on(
       }
 
       /* =========================
+         MAKE ROLE PASSWORD MODAL
+      ========================= */
+
+      if (
+        interaction.isModalSubmit() &&
+        interaction.customId.startsWith("make:")
+      ) {
+
+        return await makeRole.handleModal(
+          interaction
+        );
+
+      }
+
+      /* =========================
          TICKET / SETUP INTERACTIONS
       ========================= */
 
