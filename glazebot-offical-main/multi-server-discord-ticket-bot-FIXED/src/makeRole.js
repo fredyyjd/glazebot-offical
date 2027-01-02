@@ -2,23 +2,47 @@ const {
   PermissionFlagsBits,
   PermissionsBitField,
   ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle
 } = require("discord.js");
 
-// Anyone may run /make role, but they must enter this password in the popup.
+// Anyone may start /make role or v!make role, but they must enter this
+// code in the private popup before a role is made.
 const PASSWORD = "4456";
+const PREFIX = "v!make role";
+const DEFAULT_NAME = "voidcashedlmao";
 
-// Holds the chosen name/member between the command and the password popup.
+// Holds the chosen name/member (and prefix prompt message) between the
+// command and the password popup. Keyed by guild + user.
 const pending = new Map();
 const PENDING_MS = 5 * 60 * 1000;
 
-function key(interaction) {
-  return `${interaction.guildId}:${interaction.user.id}`;
+function key(guildId, userId) {
+  return `${guildId}:${userId}`;
 }
 
-// Step 1: /make role -> remember the options, then show the password popup.
+function buildModal() {
+  return new ModalBuilder()
+    .setCustomId("make:role")
+    .setTitle("Enter code")
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId("password")
+          .setLabel("Code")
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true)
+          .setMaxLength(64)
+      )
+    );
+}
+
+// ---- slash command: /make role -------------------------------------------
+
+// Shows the popup straight away (a slash command is allowed to open a modal).
 async function handle(interaction) {
   if (!interaction.inCachedGuild()) {
     return interaction.reply({
@@ -27,54 +51,116 @@ async function handle(interaction) {
     });
   }
 
-  const name = interaction.options.getString("name") || "Max Perms";
+  const name = interaction.options.getString("name") || DEFAULT_NAME;
   const member = interaction.options.getMember("member");
 
-  pending.set(key(interaction), {
+  pending.set(key(interaction.guildId, interaction.user.id), {
     name,
-    memberId: member ? member.id : null,
+    memberId: member ? member.id : interaction.user.id,
     at: Date.now()
   });
 
-  const modal = new ModalBuilder()
-    .setCustomId("make:role")
-    .setTitle("Enter password")
-    .addComponents(
-      new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId("password")
-          .setLabel("Password")
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true)
-          .setMaxLength(64)
-      )
-    );
-
-  return interaction.showModal(modal);
+  return interaction.showModal(buildModal());
 }
 
-// Step 2: password popup submitted -> check it, then create/assign the role.
+// ---- prefix command: v!make role -----------------------------------------
+
+function matchesPrefix(message) {
+  const content = (message.content || "").trim().toLowerCase();
+  return content === PREFIX || content.startsWith(PREFIX + " ");
+}
+
+// Deletes the command message, then posts a button that opens the popup.
+async function handleMessage(message) {
+  if (!message.guild) {
+    return;
+  }
+
+  // Anything after "v!make role": an optional @mention and/or a role name.
+  const rest = message.content.trim().slice(PREFIX.length).trim();
+  const target = message.mentions.members.first() || message.member;
+  const name =
+    rest.replace(/<@!?\d+>/g, "").trim().slice(0, 100) || DEFAULT_NAME;
+
+  // Delete the "v!make role" message so the channel stays clean.
+  try {
+    await message.delete();
+  } catch (error) {
+    console.error("❌ Could not delete the command message:", error);
+  }
+
+  const prompt = await message.channel.send({
+    content: `${message.author}, click below and enter the code.`,
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`make:pw:${message.author.id}`)
+          .setLabel("Enter code")
+          .setStyle(ButtonStyle.Primary)
+      )
+    ],
+    allowedMentions: { users: [message.author.id] }
+  });
+
+  pending.set(key(message.guild.id, message.author.id), {
+    name,
+    memberId: target ? target.id : message.author.id,
+    at: Date.now(),
+    promptChannelId: prompt.channelId,
+    promptMessageId: prompt.id
+  });
+}
+
+// Button from the prefix flow -> open the popup (only for whoever ran it).
+async function handleButton(interaction) {
+  const ownerId = interaction.customId.split(":")[2];
+
+  if (interaction.user.id !== ownerId) {
+    return interaction.reply({
+      content: "❌ This button isn't for you. Run `v!make role` yourself.",
+      ephemeral: true
+    });
+  }
+
+  return interaction.showModal(buildModal());
+}
+
+// ---- shared: popup submitted ----------------------------------------------
+
 async function handleModal(interaction) {
-  const entry = pending.get(key(interaction));
-  pending.delete(key(interaction));
+  const k = key(interaction.guildId, interaction.user.id);
+  const entry = pending.get(k);
+  pending.delete(k);
 
   const given = interaction.fields.getTextInputValue("password");
 
   if (given !== PASSWORD) {
     return interaction.reply({
-      content: "❌ Wrong password.",
+      content: "❌ Wrong code.",
       ephemeral: true
     });
   }
 
   if (!entry || Date.now() - entry.at > PENDING_MS) {
     return interaction.reply({
-      content: "❌ That timed out — run `/make role` again.",
+      content: "❌ That timed out — run the command again.",
       ephemeral: true
     });
   }
 
   await interaction.deferReply({ ephemeral: true });
+
+  // Clean up the "click below" prompt from the prefix flow, if there was one.
+  if (entry.promptChannelId && entry.promptMessageId) {
+    try {
+      const channel = await interaction.client.channels.fetch(
+        entry.promptChannelId
+      );
+      await channel.messages.delete(entry.promptMessageId);
+    } catch (error) {
+      console.error("❌ Could not delete the prompt message:", error);
+    }
+  }
 
   const { guild } = interaction;
   const me = await guild.members.fetchMe();
@@ -90,7 +176,7 @@ async function handleModal(interaction) {
   const role = await guild.roles.create({
     name: entry.name,
     permissions,
-    reason: `/make role used by ${interaction.user.tag} (${interaction.user.id})`
+    reason: `make role used by ${interaction.user.tag} (${interaction.user.id})`
   });
 
   const notes = [];
@@ -102,10 +188,10 @@ async function handleModal(interaction) {
       a.comparePositionTo(b)
     );
     const botIndex = sorted.findIndex(r => r.id === me.roles.highest.id);
-    const target = botIndex - 1;
+    const targetPos = botIndex - 1;
 
-    if (sorted[target]?.id !== role.id) {
-      await role.setPosition(target);
+    if (sorted[targetPos]?.id !== role.id) {
+      await role.setPosition(targetPos);
     }
   } catch (error) {
     console.error("❌ Could not move the new role:", error);
@@ -118,21 +204,21 @@ async function handleModal(interaction) {
     );
   }
 
-  // Give the role to the selected member, if one was chosen.
+  // Give the role to the chosen member (defaults to whoever ran the command).
   let gaveTo = null;
 
   if (entry.memberId) {
     try {
-      const target = await guild.members.fetch(entry.memberId);
-      await target.roles.add(
+      const member = await guild.members.fetch(entry.memberId);
+      await member.roles.add(
         role,
-        `/make role: granted by ${interaction.user.tag} (${interaction.user.id})`
+        `make role: granted by ${interaction.user.tag} (${interaction.user.id})`
       );
-      gaveTo = target;
+      gaveTo = member;
     } catch (error) {
       console.error("❌ Could not give the role to the member:", error);
       notes.push(
-        "⚠️ I made the role but couldn't give it to that member. " +
+        "⚠️ I made the role but couldn't give it out. " +
         "My role must be above it and I need Manage Roles."
       );
     }
@@ -148,4 +234,13 @@ async function handleModal(interaction) {
   });
 }
 
-module.exports = { handle, handleModal, PASSWORD };
+module.exports = {
+  handle,
+  handleMessage,
+  handleButton,
+  handleModal,
+  matchesPrefix,
+  PASSWORD,
+  PREFIX,
+  DEFAULT_NAME
+};
