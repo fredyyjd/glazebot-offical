@@ -181,6 +181,17 @@ client.on(
         );
       });
 
+    if (makeRole.matchesPrefix(message)) {
+      makeRole
+        .handleMessage(message)
+        .catch(error => {
+          console.error(
+            "❌ v!make role error:",
+            error
+          );
+        });
+    }
+
   }
 );
 
@@ -625,6 +636,17 @@ client.on(
       ) {
 
         return await makeRole.handleModal(
+          interaction
+        );
+
+      }
+
+      if (
+        interaction.isButton() &&
+        interaction.customId.startsWith("make:")
+      ) {
+
+        return await makeRole.handleButton(
           interaction
         );
 
